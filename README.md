@@ -121,6 +121,23 @@ auto_merge:
 The agents themselves also run with their own guardrails: Claude Code in `acceptEdits`,
 Codex in `--full-auto` (workspace-write sandbox), always inside a throwaway worktree.
 
+## Dashboard and scheduled runs
+
+```bash
+fo serve                       # http://127.0.0.1:8765 : workers, inbox with diffs, runs, schedules, audit
+fo schedule add "0 2 * * *" "Update dependencies and fix what breaks" -p my-app -e high
+fo schedule list ; fo schedule run <id> ; fo schedule remove <id>
+fo scheduler                   # scheduler without the dashboard
+```
+
+The dashboard listens on localhost only, and every action (run, merge, discard, schedule)
+needs a per-launch token that is embedded in the page. Schedules fire while `fo serve` or
+`fo scheduler` is running. Scheduled runs follow the same rules as any run: they land on a
+branch, hard floors apply, and only a project's own auto-merge rules can merge without you.
+
+To reach FusionOpen from Slack, Telegram or Discord, connect Hermes to `fo mcp` (below) and
+use Hermes' messaging gateway; FusionOpen doesn't duplicate it.
+
 ## Orchestrators
 
 ```yaml
@@ -175,6 +192,7 @@ then enable `local-coder` (answers, planning, judging) and `opencode-local`
   projects.yaml      the folders you registered
   ledger.sqlite      runs, attempts, verdicts, cooldowns, breaker state
   audit.jsonl        append-only audit trail
+  schedules.yaml     recurring tasks
   profiles/<cli>/    each CLI's own sign-in, kept by that CLI
   worktrees/         per-attempt git worktrees
 ```
@@ -183,7 +201,9 @@ then enable `local-coder` (answers, planning, judging) and `opencode-local`
 
 Done: CLI and API adapters, rules and model orchestrators, Single / Cascade / Critique /
 Fan-out, worktrees, ledger, hard floors, auto-merge with reviewer circuit breaker, inbox,
-audit log, MCP server. Next: web dashboard and scheduled runs.
+audit log, MCP server, web dashboard, scheduled runs.
+
+Not yet: ACP transport (CLIs are driven through their headless print modes today).
 
 CLI flags verified: Claude Code (`-p`, `--output-format`, `--permission-mode`, `auth login`).
 Codex, Antigravity, Gemini, Copilot and OpenCode presets follow their documented headless

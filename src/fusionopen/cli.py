@@ -192,6 +192,42 @@ def cmd_status(a):
     cmd_runs(argparse.Namespace(limit=5, project=None))
 
 
+def cmd_serve(a):
+    from .dashboard import serve
+    serve(a.port, with_scheduler=not a.no_scheduler)
+
+
+def cmd_schedule(a):
+    from . import schedule
+    if a.action == "list":
+        items = schedule.load()
+        for i in items:
+            print(f"{i['id']}  {i['cron']:15} {i['project']:14} {'on ' if i.get('enabled', True) else 'off'} {i['task'][:70]}")
+        if not items:
+            print("no schedules: fo schedule add \"0 2 * * *\" \"task\" -p project")
+    elif a.action == "add":
+        if not (a.cron and a.task and a.project):
+            sys.exit("usage: fo schedule add \"<cron>\" \"<task>\" -p <project>")
+        i = schedule.add(a.cron, a.task, a.project, a.effort, a.pattern,
+                         a.workers.split(",") if a.workers else None)
+        print(f"added {i['id']}; runs while `fo serve` (or `fo scheduler`) is running")
+    elif a.action == "remove":
+        print("removed" if schedule.remove(a.cron) else "no such schedule")
+    elif a.action == "run":
+        out = schedule.run_one(next(i for i in schedule.load() if i["id"] == a.cron))
+        print(f"run {out.run_id}: {out.status}")
+
+
+def cmd_scheduler(a):
+    from . import schedule
+    s = schedule.Scheduler()
+    print("scheduler running; Ctrl+C to stop")
+    try:
+        s.run()
+    except KeyboardInterrupt:
+        pass
+
+
 def cmd_mcp(a):
     from .mcp_server import serve
     serve(a.transport)
@@ -262,6 +298,23 @@ def main(argv=None):
     s.add_argument("action", choices=["show", "reset"])
     s.add_argument("project")
     s.set_defaults(fn=cmd_policy)
+
+    s = sub.add_parser("serve", help="web dashboard on http://127.0.0.1:8765, plus the scheduler")
+    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--no-scheduler", action="store_true")
+    s.set_defaults(fn=cmd_serve)
+
+    s = sub.add_parser("schedule", help="recurring tasks: list | add <cron> <task> | remove <id> | run <id>")
+    s.add_argument("action", choices=["list", "add", "remove", "run"])
+    s.add_argument("cron", nargs="?", help="cron expression (add) or schedule id (remove/run)")
+    s.add_argument("task", nargs="?")
+    s.add_argument("--project", "-p")
+    s.add_argument("--effort", "-e", choices=["standard", "high", "max"])
+    s.add_argument("--pattern", choices=["single", "cascade", "critique", "fanout"])
+    s.add_argument("--workers", "-w")
+    s.set_defaults(fn=cmd_schedule)
+
+    sub.add_parser("scheduler", help="run only the scheduler (no dashboard)").set_defaults(fn=cmd_scheduler)
 
     s = sub.add_parser("mcp", help="serve FusionOpen as an MCP server (for Hermes, Claude Code, Codex)")
     s.add_argument("--transport", default="stdio", choices=["stdio", "streamable-http"])

@@ -66,7 +66,10 @@ fo run "Why is startup slow?" -p my-app                 # ask: read-only answer
 fo run "Add rate limiting to the API" -p my-app -e high # cascade: cheap first, escalate on failure
 fo run "..." -w claude,codex --pattern cascade          # choose workers yourself
 fo run "..." --dry-run                                  # show the plan only
-fo runs ; fo show <run> ; fo diff <run> ; fo accept <run> ; fo discard <run>
+fo run "..." --pattern critique -w claude,codex,local-coder   # claude builds, the others review
+fo run "..." --pattern fanout -w claude,codex,opencode-local  # all try in parallel, best wins
+fo inbox ; fo runs ; fo show <run> ; fo diff <run> ; fo accept <run> ; fo discard <run>
+fo audit [<run>]
 ```
 
 Inside a registered folder `-p` is optional.
@@ -77,10 +80,46 @@ Inside a registered folder `-p` is optional.
 | --- | --- | --- |
 | standard | single | First worker in the plan does it; later ones only take over if it can't run (error or usage limit). |
 | high | cascade | Workers try in order, cheap first. Each attempt is judged by the project's test command and, if `judge.worker` is set, a reviewer model. A rejected attempt's feedback goes to the next worker. |
-| max | cascade | Like high, but starts at the strong tier. |
+| max | critique | The strongest cli worker implements; every other worker in the rule (api models too) reviews the diff in parallel; the implementer revises once with the aggregated feedback. |
+| (explicit) | fanout | Up to `fanout_max` (default 3) cli workers attempt the task in parallel worktrees. Passing attempts are compared by the judge model, or the smallest diff wins. |
 
 Kinds are guessed from the task: questions are **ask** (read-only), "review ..." is **review**
 (read-only), everything else is **code**.
+
+## Safety: floors, auto-merge, inbox, audit
+
+Modelled on OpenWorker's approval tiers.
+
+1. **Hard floors.** A finished branch that touches protected paths (`.env*`, keys, `secrets/`,
+   `.github/workflows/`), changes more than 3,000 lines or deletes more than 25 files is
+   **blocked**. It sits in `fo inbox` and only merges with `fo accept <run> --force`.
+2. **Earned autonomy.** Opt a project into auto-merge and small diffs (default 150 lines) that
+   pass its test command merge on their own:
+   `fo project add ~/code/app --test "pytest -q" --auto-merge [--reviewer local-coder]`.
+3. **Reviewer circuit breaker.** With `--reviewer`, an api model must APPROVE each auto-merge.
+   After 3 rejections in a row, auto-merge switches itself off for that project until
+   `fo policy reset <project>`.
+4. **Inbox and audit.** Everything else waits in `fo inbox`. Every run, attempt, verdict,
+   cooldown, merge and policy decision is appended to `~/.fusionopen/audit.jsonl` (`fo audit`).
+
+Global defaults go in `config.yaml`; per-project overrides in `projects.yaml`:
+
+```yaml
+# config.yaml
+safety:
+  protected_paths: [".env", ".env.*", "*.pem", "*.key", "**/secrets/**", ".github/workflows/**"]
+  max_changed_lines: 3000
+  max_deleted_files: 25
+auto_merge:
+  enabled: false
+  max_changed_lines: 150
+  require_tests: true
+  reviewer: null
+  breaker: 3
+```
+
+The agents themselves also run with their own guardrails: Claude Code in `acceptEdits`,
+Codex in `--full-auto` (workspace-write sandbox), always inside a throwaway worktree.
 
 ## Orchestrators
 
@@ -115,7 +154,7 @@ mcp_servers:
 ```
 
 Tools: `list_projects`, `list_workers`, `plan_task`, `run_task`, `run_status`, `run_diff`,
-`recent_runs`. There is no merge tool on purpose: accepting work stays your step.
+`inbox`, `recent_runs`. There is no merge tool on purpose: accepting work stays your step.
 
 ## Local models on the RTX 5090
 
@@ -134,16 +173,17 @@ then enable `local-coder` (answers, planning, judging) and `opencode-local`
 ~/.fusionopen/
   config.yaml        workers, providers, orchestrator, rules, judge
   projects.yaml      the folders you registered
-  ledger.sqlite      runs, attempts, verdicts, cooldowns
+  ledger.sqlite      runs, attempts, verdicts, cooldowns, breaker state
+  audit.jsonl        append-only audit trail
   profiles/<cli>/    each CLI's own sign-in, kept by that CLI
   worktrees/         per-attempt git worktrees
 ```
 
 ## Status
 
-Phase 1 of the plan: CLI and API adapters, rules and model orchestrators, Single and
-Cascade, worktrees, ledger, MCP server. Next: Critique and Fan-out patterns, approval
-inbox and audit log, ACP transport, web dashboard.
+Done: CLI and API adapters, rules and model orchestrators, Single / Cascade / Critique /
+Fan-out, worktrees, ledger, hard floors, auto-merge with reviewer circuit breaker, inbox,
+audit log, MCP server. Next: web dashboard and scheduled runs.
 
 CLI flags verified: Claude Code (`-p`, `--output-format`, `--permission-mode`, `auth login`).
 Codex, Antigravity, Gemini, Copilot and OpenCode presets follow their documented headless

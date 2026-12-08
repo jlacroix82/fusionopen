@@ -21,13 +21,14 @@ create table if not exists attempts (
   ok integer, rate_limited integer, verdict text, output text, started real, finished real
 );
 create table if not exists cooldowns (worker text primary key, until real, reason text);
+create table if not exists kv (k text primary key, v text);
 """
 
 
 @contextmanager
 def db():
     home().mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(home() / "ledger.sqlite")
+    con = sqlite3.connect(home() / "ledger.sqlite", timeout=30)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
     try:
@@ -103,3 +104,21 @@ def cooldowns() -> list[dict]:
 
 def dumps(obj) -> str:
     return json.dumps(obj, indent=2, default=str)
+
+
+def kv_get(k: str) -> str | None:
+    with db() as con:
+        r = con.execute("select v from kv where k = ?", (k,)).fetchone()
+        return r["v"] if r else None
+
+
+def kv_set(k: str, v: str) -> None:
+    with db() as con:
+        con.execute("insert or replace into kv values (?,?)", (k, v))
+
+
+def inbox() -> list[dict]:
+    with db() as con:
+        return [dict(r) for r in con.execute(
+            "select id, project, status, pattern, winner, branch, substr(task,1,80) as task, summary"
+            " from runs where status in ('ready','blocked') order by created desc")]

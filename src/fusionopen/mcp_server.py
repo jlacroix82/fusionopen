@@ -48,7 +48,9 @@ def plan_task(task: str, project: str | None = None, effort: str | None = None) 
 def run_task(task: str, project: str | None = None, effort: str | None = None,
              pattern: str | None = None, workers: list[str] | None = None) -> dict:
     """Run a task. Pass workers (in order) to choose them yourself; omit to let FusionOpen plan.
-    effort: standard | high | max. pattern: single | cascade. Blocks until the run finishes."""
+    effort: standard | high | max. pattern: single | cascade | critique | fanout.
+    Blocks until the run finishes. Code lands on a branch; hard floors and the user's
+    auto-merge rules decide whether it merges or waits in the inbox."""
     cfg = config.load()
     proj = cfg.projects.get(project) if project else None
     if project and not proj:
@@ -75,6 +77,12 @@ def run_diff(run_id: str) -> str:
     if not r or not r["branch"]:
         return "that run has no branch"
     return worktree.diff(cfg.projects[r["project"]], r["branch"])[:100000]
+
+
+@server.tool()
+def inbox() -> list[dict]:
+    """Runs waiting for the user's review (ready) or blocked by a hard floor."""
+    return ledger.inbox()
 
 
 @server.tool()

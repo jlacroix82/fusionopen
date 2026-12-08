@@ -38,6 +38,14 @@ def fake_agents(tmp_path):
         "noop": "print('nothing to do')",
         "limit": "import sys; print('Error: usage limit reached, try again in 3h', file=sys.stderr); sys.exit(1)",
         "answer": "import sys; print('answer: ' + sys.argv[-1][:20])",
+        "reviser": ("import sys\n"
+                    "p = sys.argv[-1]\n"
+                    "line = 'revised\\n' if 'Reviewers looked' in p else 'edited\\n'\n"
+                    "open('app.txt','a').write(line); print('wrote ' + line.strip())"),
+        "critic": "print('- missing a test for the new line')",
+        "lgtm": "print('LGTM')",
+        "bigedit": "open('app.txt','a').write('edited\\n' + 'x\\n' * 50); print('big')",
+        "secret": "open('.env','w').write('TOKEN=1\\n'); open('app.txt','a').write('edited\\n'); print('ok')",
     }
     paths = {}
     for name, body in scripts.items():

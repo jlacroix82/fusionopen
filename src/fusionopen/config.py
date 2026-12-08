@@ -146,6 +146,7 @@ class Project:
     workers: list[str] | None = None  # allow-list; None = all enabled workers
     effort: str | None = None
     isolation: str = "worktree"  # worktree | none
+    policy: dict | None = None  # per-project overrides: {safety: {...}, auto_merge: {...}}
 
 
 @dataclass
@@ -247,6 +248,8 @@ def save_projects(projects: dict[str, Project]) -> None:
             d["effort"] = p.effort
         if p.isolation != "worktree":
             d["isolation"] = p.isolation
+        if p.policy:
+            d["policy"] = p.policy
         data[name] = d
     home().mkdir(parents=True, exist_ok=True)
     (home() / "projects.yaml").write_text(yaml.safe_dump({"projects": data}, sort_keys=True))

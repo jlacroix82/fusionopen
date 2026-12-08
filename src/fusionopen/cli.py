@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, engine, ledger, worktree
+from . import audit, config, engine, ledger, policy, worktree
 from .adapters import cli_agent
 from .orchestrator import make_plan
 
@@ -72,9 +72,15 @@ def cmd_project(a):
     if not path.is_dir():
         sys.exit(f"{path} is not a folder")
     name = a.name or path.name
+    pol = None
+    if a.auto_merge:
+        pol = {"auto_merge": {"enabled": True}}
+        if a.reviewer:
+            pol["auto_merge"]["reviewer"] = a.reviewer
     projects[name] = config.Project(name=name, path=path, test=a.test,
                                     workers=a.workers.split(",") if a.workers else None,
-                                    effort=a.effort, isolation="worktree" if worktree.is_git_repo(path) else "none")
+                                    effort=a.effort, isolation="worktree" if worktree.is_git_repo(path) else "none",
+                                    policy=pol)
     config.save_projects(projects)
     iso = "per-run git worktrees" if projects[name].isolation == "worktree" else "edits in place (not a git repo)"
     print(f"registered {name} -> {path} ({iso})")
@@ -110,7 +116,7 @@ def cmd_run(a):
         sys.exit("code tasks need a project: pass --project or run inside a registered folder")
     out = engine.execute(cfg, plan, project, a.task)
     print(f"\nrun {out.run_id}: {out.status}" + (f" by {out.winner}" if out.winner else ""))
-    if out.branch:
+    if out.branch and out.status in ("ready", "blocked"):
         print(f"branch {out.branch}\n  review: fo diff {out.run_id}\n  merge:  fo accept {out.run_id}\n  drop:   fo discard {out.run_id}")
     print("\n" + out.summary[-3000:])
 
@@ -134,7 +140,40 @@ def cmd_diff(a):
 
 
 def cmd_accept(a):
-    print(engine.accept(_cfg(), a.run_id))
+    print(engine.accept(_cfg(), a.run_id, force=a.force))
+
+
+def cmd_inbox(a):
+    items = ledger.inbox()
+    if not items:
+        print("inbox empty")
+    for r in items:
+        flag = "BLOCKED" if r["status"] == "blocked" else "review "
+        print(f"{flag} {r['id']}  {r['project']:14} {r['winner'] or '-':12} {r['task']}")
+        if r["status"] == "blocked":
+            print(f"        {r['summary'].splitlines()[0][:150]}")
+    if items:
+        print("\nfo diff <run> ; fo accept <run> [--force] ; fo discard <run>")
+
+
+def cmd_audit(a):
+    for rec in audit.tail(a.limit, a.run_id):
+        extra = {k: v for k, v in rec.items() if k not in ("ts", "event")}
+        print(f"{rec['ts']}  {rec['event']:14} {ledger.dumps(extra) if a.verbose else str(extra)[:160]}")
+
+
+def cmd_policy(a):
+    cfg = _cfg()
+    if a.project not in cfg.projects:
+        sys.exit(f"unknown project {a.project}")
+    p = cfg.projects[a.project]
+    if a.action == "reset":
+        policy.reset_breaker(p)
+        print("circuit breaker reset")
+        return
+    print(ledger.dumps({"safety": policy._merged(cfg, p, "safety", policy.DEFAULT_FLOORS),
+                        "auto_merge": policy._merged(cfg, p, "auto_merge", policy.DEFAULT_AUTO),
+                        "reviewer_rejections_in_a_row": policy.breaker_count(p)}))
 
 
 def cmd_discard(a):
@@ -180,13 +219,16 @@ def main(argv=None):
     s.add_argument("--test", help="command that must pass, e.g. 'pytest -q'")
     s.add_argument("--workers", help="comma list of workers allowed in this project")
     s.add_argument("--effort", choices=["standard", "high", "max"])
+    s.add_argument("--auto-merge", action="store_true",
+                   help="let small diffs that pass tests merge without you (needs --test)")
+    s.add_argument("--reviewer", help="api worker that must approve auto-merges")
     s.set_defaults(fn=cmd_project)
 
     s = sub.add_parser("run", help="run a task")
     s.add_argument("task")
     s.add_argument("--project", "-p")
     s.add_argument("--effort", "-e", choices=["standard", "high", "max"])
-    s.add_argument("--pattern", choices=["single", "cascade"])
+    s.add_argument("--pattern", choices=["single", "cascade", "critique", "fanout"])
     s.add_argument("--workers", "-w", help="comma list: skip planning and use these, in order")
     s.add_argument("--orchestrator", "-o", choices=["rules", "model"])
     s.add_argument("--dry-run", action="store_true", help="show the plan only")
@@ -198,11 +240,28 @@ def main(argv=None):
     s.set_defaults(fn=cmd_runs)
 
     for name, fn, h in (("show", cmd_show, "run details"), ("diff", cmd_diff, "diff of a ready run"),
-                        ("accept", cmd_accept, "merge a ready run into the project"),
                         ("discard", cmd_discard, "delete a run's branch")):
         s = sub.add_parser(name, help=h)
         s.add_argument("run_id")
         s.set_defaults(fn=fn)
+
+    s = sub.add_parser("accept", help="merge a ready run into the project")
+    s.add_argument("run_id")
+    s.add_argument("--force", action="store_true", help="merge even if a hard floor blocked it")
+    s.set_defaults(fn=cmd_accept)
+
+    sub.add_parser("inbox", help="runs waiting for your review").set_defaults(fn=cmd_inbox)
+
+    s = sub.add_parser("audit", help="the audit trail")
+    s.add_argument("run_id", nargs="?")
+    s.add_argument("--limit", type=int, default=50)
+    s.add_argument("-v", "--verbose", action="store_true")
+    s.set_defaults(fn=cmd_audit)
+
+    s = sub.add_parser("policy", help="show a project's safety policy or reset its breaker")
+    s.add_argument("action", choices=["show", "reset"])
+    s.add_argument("project")
+    s.set_defaults(fn=cmd_policy)
 
     s = sub.add_parser("mcp", help="serve FusionOpen as an MCP server (for Hermes, Claude Code, Codex)")
     s.add_argument("--transport", default="stdio", choices=["stdio", "streamable-http"])

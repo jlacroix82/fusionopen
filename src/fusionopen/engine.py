@@ -1,19 +1,30 @@
-"""Execute a Plan: Single or Cascade, with worktrees, judging and the ledger."""
+"""Execute a Plan with one of four patterns, inside per-attempt git worktrees.
+
+single   first worker does it; later workers only take over if it can't run
+cascade  workers in order (cheap first); each attempt judged; escalate on rejection
+critique first cli worker implements, the others review the diff in parallel,
+         the implementer revises once with the aggregated feedback
+fanout   up to N cli workers attempt the task in parallel; the best passing diff wins
+
+Every finished branch then goes through policy.py: hard floors, auto-merge rules, inbox.
+"""
 
 from __future__ import annotations
 
 import shlex
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import ledger, worktree
+from . import audit, ledger, policy, worktree
 from .adapters import Result, run_worker
 from .config import Config, Project
 from .orchestrator import Plan
 
 COOLDOWN_SECONDS = 60 * 60
+FANOUT_MAX = 3
 
 PREAMBLE = """You are one worker in FusionOpen, working in a git worktree of the project "{project}".
 Follow AGENTS.md / CLAUDE.md in the repository if present. Make the change, run what checks you can,
@@ -22,19 +33,32 @@ and stop. Do not push, do not open pull requests, do not touch files outside thi
 Task:
 {task}"""
 
+REVIEW_PROMPT = """Review this diff for the task below. List concrete problems (bugs, missed requirements,
+risky or unrelated changes) as short bullets, most important first. If it is good, say "LGTM" and nothing else.
+Do not edit any files.
+
+Task:
+{task}
+
+Diff:
+{diff}"""
+
 
 @dataclass
 class Outcome:
     run_id: str
-    status: str  # ready | answered | failed | no_change
+    status: str  # answered | ready | blocked | merged | failed
     winner: str | None
     branch: str | None
     summary: str
 
 
-def _judge_tests(project: Project, workdir: Path) -> tuple[bool, str]:
+# ---------- helpers ----------
+
+def _judge_tests(project: Project, workdir: Path) -> tuple[bool | None, str]:
+    """(passed, detail). passed is None when the project has no test command."""
     if not project.test:
-        return True, "no test command configured"
+        return None, "no test command configured"
     proc = subprocess.run(project.test, shell=True, cwd=workdir, capture_output=True, text=True, timeout=3600)
     tail = (proc.stdout + proc.stderr)[-3000:]
     return proc.returncode == 0, f"`{project.test}` exited {proc.returncode}\n{tail}"
@@ -54,94 +78,229 @@ def _judge_model(cfg: Config, task: str, diff_text: str) -> tuple[bool, str]:
     return res.output.strip().upper().startswith("ACCEPT"), res.output.strip()
 
 
-def _note_limit(res: Result) -> None:
+def _run(cfg: Config, rid: str, name: str, prompt: str, workdir: Path | None, role: str,
+         readonly: bool = False) -> Result:
+    t0 = time.time()
+    res = run_worker(cfg, cfg.workers[name], prompt, workdir, readonly=readonly)
     if res.rate_limited:
-        ledger.cool_down(res.worker, COOLDOWN_SECONDS, res.output[-300:])
+        ledger.cool_down(name, COOLDOWN_SECONDS, res.output[-300:])
+        audit.log("cooldown", run_id=rid, worker=name)
+    ledger.add_attempt(rid, name, role, res.ok, res.rate_limited, None if res.ok else "error", res.output, t0)
+    audit.log("attempt", run_id=rid, worker=name, role=role, ok=res.ok, rate_limited=res.rate_limited)
+    return res
 
+
+def _fail(rid: str, msg: str) -> Outcome:
+    ledger.update_run(rid, status="failed", summary=msg, finished=time.time())
+    audit.log("run_failed", run_id=rid, why=msg[:500])
+    return Outcome(rid, "failed", None, None, msg)
+
+
+def _finish(cfg: Config, project: Project, rid: str, task: str, name: str, workdir: Path, branch: str,
+            summary: str, tests_passed: bool | None) -> Outcome:
+    """Branch is done: apply hard floors, maybe auto-merge, otherwise leave it in the inbox."""
+    worktree.remove(project, workdir, branch, delete_branch=False)
+    if not branch:  # isolation: none, changes are already in place
+        ledger.update_run(rid, status="merged", winner=name, summary=summary, finished=time.time())
+        return Outcome(rid, "merged", name, None, summary)
+    problems = policy.check_floors(cfg, project, branch)
+    if problems:
+        msg = "BLOCKED by hard floors: " + "; ".join(problems)
+        ledger.update_run(rid, status="blocked", winner=name, branch=branch, workdir=str(workdir),
+                          summary=f"{msg}\n\n{summary}", finished=time.time())
+        audit.log("blocked", run_id=rid, problems=problems)
+        return Outcome(rid, "blocked", name, branch, f"{msg}\n\n{summary}")
+    merge_now, why = policy.auto_merge_decision(cfg, project, branch, task, tests_passed)
+    if merge_now:
+        worktree.merge(project, branch)
+        ledger.update_run(rid, status="merged", winner=name, branch=branch, workdir=str(workdir),
+                          summary=f"auto-merged ({why})\n\n{summary}", finished=time.time())
+        audit.log("auto_merged", run_id=rid, branch=branch, why=why)
+        return Outcome(rid, "merged", name, branch, f"auto-merged ({why})\n\n{summary}")
+    ledger.update_run(rid, status="ready", winner=name, branch=branch, workdir=str(workdir),
+                      summary=summary, finished=time.time())
+    audit.log("ready", run_id=rid, branch=branch, why=why)
+    return Outcome(rid, "ready", name, branch, summary)
+
+
+def _cli_only(cfg: Config, names: list[str]) -> list[str]:
+    return [n for n in names if cfg.workers[n].type == "cli"]
+
+
+# ---------- patterns ----------
 
 def _readonly(cfg: Config, plan: Plan, project: Project | None, task: str, rid: str) -> Outcome:
-    workdir = project.path if project else None
     errors = []
     for name in plan.workers:
-        t0 = time.time()
-        res = run_worker(cfg, cfg.workers[name], task, workdir, readonly=True)
-        _note_limit(res)
-        ledger.add_attempt(rid, name, "answer", res.ok, res.rate_limited, None, res.output, t0)
+        res = _run(cfg, rid, name, task, project.path if project else None, "answer", readonly=True)
         if res.ok:
             ledger.update_run(rid, status="answered", winner=name, summary=res.output[-4000:], finished=time.time())
             return Outcome(rid, "answered", name, None, res.output)
         errors.append(f"{name}: {res.output[:300]}")
-    msg = "every worker failed:\n" + "\n".join(errors)
-    ledger.update_run(rid, status="failed", summary=msg, finished=time.time())
-    return Outcome(rid, "failed", None, None, msg)
+    return _fail(rid, "every worker failed:\n" + "\n".join(errors))
 
 
-def _code(cfg: Config, plan: Plan, project: Project, task: str, rid: str) -> Outcome:
-    feedback = ""
-    notes = []
-    # single: first worker, later ones only as fallbacks when a worker can't run (limit/error).
-    # cascade: every worker gets a turn until one passes the judge.
+def _sequential(cfg: Config, plan: Plan, project: Project, task: str, rid: str) -> Outcome:
+    feedback, notes = "", []
     for i, name in enumerate(plan.workers):
         workdir, branch = worktree.create(project, rid, f"{i}-{name}")
-        prompt = PREAMBLE.format(project=project.name, task=task, feedback=feedback)
-        t0 = time.time()
-        res = run_worker(cfg, cfg.workers[name], prompt, workdir)
-        _note_limit(res)
+        res = _run(cfg, rid, name, PREAMBLE.format(project=project.name, task=task, feedback=feedback),
+                   workdir, "draft")
         if not res.ok:
-            ledger.add_attempt(rid, name, "draft", False, res.rate_limited, "error", res.output, t0)
             notes.append(f"{name}: failed to run ({res.output[:200]})")
             worktree.remove(project, workdir, branch, delete_branch=True)
-            continue
+            continue  # both patterns fall through to the next worker when one can't run
         changed = worktree.commit_all(workdir, f"FusionOpen {rid}: {task[:60]}") if branch else True
         if not changed:
-            ledger.add_attempt(rid, name, "draft", True, False, "no change", res.output, t0)
             notes.append(f"{name}: made no changes")
             feedback = f"A previous worker ({name}) made no changes. Its note:\n{res.output[-1500:]}\n"
             worktree.remove(project, workdir, branch, delete_branch=True)
             if plan.pattern == "single":
                 break
             continue
-        ok, why = _judge_tests(project, workdir)
-        if ok and plan.pattern == "cascade":
-            ok, why2 = _judge_model(cfg, task, worktree.diff(project, branch) if branch else "")
+        passed, why = _judge_tests(project, workdir)
+        ok = passed is not False
+        if ok and plan.pattern == "cascade" and branch:
+            ok, why2 = _judge_model(cfg, task, worktree.diff(project, branch))
             why = f"{why}\n{why2}"
-        verdict = "accepted" if ok else "rejected"
-        ledger.add_attempt(rid, name, "draft", True, False, verdict, f"{res.output}\n---\n{why}", t0)
+        audit.log("verdict", run_id=rid, worker=name, accepted=ok)
         if ok:
-            worktree.remove(project, workdir, branch, delete_branch=False)  # keep branch for review
-            summary = res.output[-3000:]
-            ledger.update_run(rid, status="ready", winner=name, branch=branch, workdir=str(workdir),
-                              summary=summary, finished=time.time())
-            return Outcome(rid, "ready", name, branch, summary)
-        notes.append(f"{name}: rejected by judge")
+            return _finish(cfg, project, rid, task, name, workdir, branch, res.output[-3000:], passed)
+        notes.append(f"{name}: rejected ({why[:200]})")
         feedback = (f"A previous attempt by {name} was rejected. Judge said:\n{why[-2000:]}\n"
                     "Start fresh and avoid that problem.\n")
         worktree.remove(project, workdir, branch, delete_branch=True)
         if plan.pattern == "single":
             break
-    msg = "no attempt passed:\n" + "\n".join(notes)
-    ledger.update_run(rid, status="failed", summary=msg, finished=time.time())
-    return Outcome(rid, "failed", None, None, msg)
+    return _fail(rid, "no attempt passed:\n" + "\n".join(notes))
 
+
+def _review(cfg: Config, rid: str, name: str, task: str, diff_text: str, workdir: Path) -> tuple[str, str]:
+    prompt = REVIEW_PROMPT.format(task=task, diff=diff_text[:60000])
+    res = _run(cfg, rid, name, prompt, workdir, "critique", readonly=True)
+    return name, (res.output.strip() if res.ok else "")
+
+
+def _critique(cfg: Config, plan: Plan, project: Project, task: str, rid: str) -> Outcome:
+    implementers = _cli_only(cfg, plan.workers)
+    if not implementers:
+        return _fail(rid, "critique needs at least one cli worker to implement")
+    lead = implementers[0]
+    reviewers = [n for n in plan.workers if n != lead]
+    if not reviewers:
+        audit.log("note", run_id=rid, msg="critique with no reviewers; running as single")
+    workdir, branch = worktree.create(project, rid, f"0-{lead}")
+    res = _run(cfg, rid, lead, PREAMBLE.format(project=project.name, task=task, feedback=""), workdir, "draft")
+    if not res.ok or not (worktree.commit_all(workdir, f"FusionOpen {rid}: draft") if branch else True):
+        worktree.remove(project, workdir, branch, delete_branch=True)
+        return _fail(rid, f"{lead} produced no draft: {res.output[:300]}")
+    diff_text = worktree.diff(project, branch) if branch else ""
+    with ThreadPoolExecutor(max_workers=max(1, len(reviewers))) as pool:
+        reviews = list(pool.map(lambda n: _review(cfg, rid, n, task, diff_text, workdir), reviewers))
+    issues = [(n, r) for n, r in reviews if r and not r.upper().startswith("LGTM")]
+    summary = res.output[-2000:]
+    if issues:
+        feedback = "Reviewers looked at your draft (already committed in this folder). Address what is valid:\n\n" + \
+                   "\n\n".join(f"## {n}\n{r[:4000]}" for n, r in issues) + "\n"
+        rev = _run(cfg, rid, lead, PREAMBLE.format(project=project.name, task=task, feedback=feedback),
+                   workdir, "revise")
+        if rev.ok and branch:
+            worktree.commit_all(workdir, f"FusionOpen {rid}: revise after critique")
+        summary = (rev.output if rev.ok else res.output)[-2000:] + \
+                  f"\n\nReviews from {', '.join(n for n, _ in issues)} were applied."
+    else:
+        summary += "\n\nAll reviewers: LGTM."
+    passed, why = _judge_tests(project, workdir)
+    if passed is False:
+        worktree.remove(project, workdir, branch, delete_branch=True)
+        return _fail(rid, f"tests failed after critique:\n{why}")
+    return _finish(cfg, project, rid, task, lead, workdir, branch, summary, passed)
+
+
+def _fanout(cfg: Config, plan: Plan, project: Project, task: str, rid: str) -> Outcome:
+    if project.isolation == "none":
+        return _fail(rid, "fanout needs a git repository (parallel attempts need separate worktrees)")
+    names = _cli_only(cfg, plan.workers)[:int(cfg.raw.get("fanout_max", FANOUT_MAX))]
+    if not names:
+        return _fail(rid, "fanout needs cli workers")
+    slots = [(n, *worktree.create(project, rid, f"{i}-{n}")) for i, n in enumerate(names)]
+    prompt = PREAMBLE.format(project=project.name, task=task, feedback="")
+
+    def attempt(slot):
+        name, workdir, branch = slot
+        res = _run(cfg, rid, name, prompt, workdir, "fanout")
+        if not res.ok or not worktree.commit_all(workdir, f"FusionOpen {rid}: {name}"):
+            return slot, res, None
+        passed, _ = _judge_tests(project, workdir)
+        return slot, res, passed
+
+    with ThreadPoolExecutor(max_workers=len(slots)) as pool:
+        results = list(pool.map(attempt, slots))
+    passing = [(s, r, p) for s, r, p in results if p is not None and p is not False]
+    if not passing:  # with no test command, every non-empty attempt counts
+        passing = [(s, r, p) for s, r, p in results if p is None and r.ok]
+    if not passing:
+        for (n, w, b), _, _ in results:
+            worktree.remove(project, w, b, delete_branch=True)
+        return _fail(rid, "no fanout attempt produced a passing change")
+    winner = _pick(cfg, project, task, passing)
+    for (s, r, p) in results:
+        if s is not winner[0]:
+            worktree.remove(project, s[1], s[2], delete_branch=True)
+    (name, workdir, branch), res, passed = winner
+    audit.log("fanout_winner", run_id=rid, worker=name, candidates=[s[0] for s, _, _ in passing])
+    summary = res.output[-2500:] + f"\n\nPicked {name} out of {len(passing)} passing attempt(s) from {', '.join(names)}."
+    return _finish(cfg, project, rid, task, name, workdir, branch, summary, passed)
+
+
+def _pick(cfg: Config, project: Project, task: str, passing):
+    if len(passing) == 1:
+        return passing[0]
+    name = cfg.judge.get("worker")
+    if name and name in cfg.workers:
+        from .adapters.api_model import complete
+        blocks = "\n\n".join(f"### Candidate {i + 1} ({s[0]})\n{worktree.diff(project, s[2])[:20000]}"
+                             for i, (s, _, _) in enumerate(passing))
+        res = complete(cfg, cfg.workers[name], f"Task:\n{task}\n\n{blocks}\n\nWhich candidate is best? "
+                                               "Reply with only its number.")
+        if res.ok:
+            digits = "".join(c for c in res.output if c.isdigit())
+            if digits and 1 <= int(digits[:2]) <= len(passing):
+                return passing[int(digits[:2]) - 1]
+    # Otherwise the smallest passing diff wins.
+    return min(passing, key=lambda x: policy.stats(project, x[0][2]).changed_lines)
+
+
+# ---------- entry points ----------
 
 def execute(cfg: Config, plan: Plan, project: Project | None, task: str) -> Outcome:
     rid = ledger.new_run(project.name if project else "-", task, plan.effort, plan.pattern, plan.orchestrator)
+    audit.log("run_started", run_id=rid, project=project.name if project else None, task=task[:500],
+              pattern=plan.pattern, workers=plan.workers, orchestrator=plan.orchestrator)
     try:
         if plan.kind in ("ask", "review") or project is None:
             return _readonly(cfg, plan, project, task, rid)
-        return _code(cfg, plan, project, task, rid)
+        if plan.pattern == "critique":
+            return _critique(cfg, plan, project, task, rid)
+        if plan.pattern == "fanout":
+            return _fanout(cfg, plan, project, task, rid)
+        return _sequential(cfg, plan, project, task, rid)
     except Exception as e:  # keep the ledger honest on crashes
-        ledger.update_run(rid, status="failed", summary=f"{type(e).__name__}: {e}", finished=time.time())
+        _fail(rid, f"{type(e).__name__}: {e}")
         raise
 
 
-def accept(cfg: Config, rid: str) -> str:
+def accept(cfg: Config, rid: str, force: bool = False) -> str:
     run = ledger.get_run(rid)
-    if not run or run["status"] != "ready" or not run["branch"]:
-        raise RuntimeError(f"run {rid} has no branch ready to accept")
+    if not run or run["status"] not in ("ready", "blocked") or not run["branch"]:
+        raise RuntimeError(f"run {rid} has no branch waiting for review")
+    if run["status"] == "blocked" and not force:
+        raise RuntimeError(f"run {rid} is blocked by a hard floor; review it with `fo diff {rid}` "
+                           f"and use `fo accept {rid} --force` if you are sure")
     project = cfg.projects[run["project"]]
     out = worktree.merge(project, run["branch"])
     ledger.update_run(rid, status="merged")
+    audit.log("merged", run_id=rid, branch=run["branch"], forced=force)
     return out
 
 
@@ -153,6 +312,7 @@ def discard(cfg: Config, rid: str) -> None:
         project = cfg.projects[run["project"]]
         worktree.remove(project, Path(run["workdir"] or "/nonexistent"), run["branch"], delete_branch=True)
     ledger.update_run(rid, status="discarded")
+    audit.log("discarded", run_id=rid)
 
 
 def shell_quote(cmd: list[str]) -> str:

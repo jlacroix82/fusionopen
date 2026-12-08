@@ -1,0 +1,252 @@
+"""Configuration: ~/.fusionopen/config.yaml (workers, providers, orchestrator, rules)
+and ~/.fusionopen/projects.yaml (the folders the user registered)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from . import presets
+
+
+def home() -> Path:
+    return Path(os.environ.get("FUSIONOPEN_HOME", Path.home() / ".fusionopen")).expanduser()
+
+
+DEFAULT_CONFIG = """\
+# FusionOpen configuration. See README.md for every option.
+
+# Who decides where a task goes. kind: rules | model
+#   rules: only the rules below, no model call (free, predictable)
+#   model: a planner model (any worker of type "api") picks pattern and workers;
+#          falls back to rules if the model call fails.
+# To make Claude Code, Codex or Hermes the lead instead, connect them to
+# `fo mcp` and let them call fusion tools (see README, "Agent as orchestrator").
+orchestrator:
+  kind: rules
+  # model: local-coder
+
+# Effort: standard = one worker; high = cascade (cheap first, escalate on failure);
+# max = cascade that starts at the strong tier and adds a reviewer.
+default_effort: standard
+
+# Providers for API keys and local servers. Keys are read from env vars, never stored here.
+providers:
+  local:
+    base_url: http://localhost:8000/v1     # vLLM / llama.cpp / LM Studio / Ollama (:11434/v1)
+  openrouter:
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+  openai:
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+  anthropic:
+    kind: anthropic
+    base_url: https://api.anthropic.com/v1
+    api_key_env: ANTHROPIC_API_KEY
+  opencode-zen:
+    base_url: https://opencode.ai/zen/v1
+    api_key_env: OPENCODE_API_KEY
+
+# Workers. type: cli (an official agent CLI that edits files in a worktree)
+#              api  (a raw model: answers, plans, reviews, judging; never edits files)
+# tier: cheap | strong. Cascade drafts with cheap and escalates to strong.
+# Only enabled workers are used. Run `fo doctor` to see which CLIs are installed.
+workers:
+  claude:
+    type: cli
+    preset: claude          # official Claude Code CLI, your subscription sign-in
+    profile: default        # sign in with: fo auth claude
+    tier: strong
+    enabled: true
+  codex:
+    type: cli
+    preset: codex           # official Codex CLI, ChatGPT sign-in or OPENAI_API_KEY
+    profile: default
+    tier: strong
+    enabled: true
+  antigravity:
+    type: cli
+    preset: agy
+    profile: default
+    tier: strong
+    enabled: false
+  opencode-local:
+    type: cli
+    preset: opencode        # OpenCode drives any API/local model as a file-editing agent
+    model: local/qwen3-coder
+    tier: cheap
+    enabled: false
+  local-coder:
+    type: api
+    provider: local
+    model: qwen3-coder
+    tier: cheap
+    enabled: false
+  openrouter:
+    type: api
+    provider: openrouter
+    model: anthropic/claude-sonnet-4.5
+    tier: strong
+    enabled: false
+
+# Rules used by the rules orchestrator (and as the model orchestrator's fallback).
+# First match wins. kind is guessed from the task text: ask | review | code.
+rules:
+  - when: {kind: ask}
+    pattern: single
+    workers: [local-coder, openrouter, claude]
+  - when: {kind: review}
+    pattern: single
+    workers: [codex, claude]
+  - when: {kind: code, effort: standard}
+    pattern: single
+    workers: [codex, claude]
+  - when: {kind: code}
+    pattern: cascade
+    workers: [opencode-local, codex, claude]
+
+# Judge for cascades: the project's test command always runs if set.
+# Optionally an api worker also reviews the diff.
+judge:
+  worker: null
+"""
+
+
+@dataclass
+class Worker:
+    name: str
+    type: str  # cli | api
+    tier: str = "strong"
+    enabled: bool = True
+    preset: str | None = None
+    profile: str = "default"
+    provider: str | None = None
+    model: str | None = None
+    command: list[str] | None = None  # override preset command template
+    readonly_command: list[str] | None = None
+    login: list[str] | None = None
+    env: dict[str, str] = field(default_factory=dict)
+    timeout: int = 3600
+
+    @property
+    def profile_dir(self) -> Path:
+        return home() / "profiles" / (self.preset or self.name) / self.profile
+
+
+@dataclass
+class Project:
+    name: str
+    path: Path
+    test: str | None = None
+    workers: list[str] | None = None  # allow-list; None = all enabled workers
+    effort: str | None = None
+    isolation: str = "worktree"  # worktree | none
+
+
+@dataclass
+class Config:
+    raw: dict[str, Any]
+    workers: dict[str, Worker]
+    providers: dict[str, dict[str, Any]]
+    projects: dict[str, Project]
+
+    @property
+    def orchestrator(self) -> dict[str, Any]:
+        return self.raw.get("orchestrator") or {"kind": "rules"}
+
+    @property
+    def rules(self) -> list[dict[str, Any]]:
+        return self.raw.get("rules") or []
+
+    @property
+    def default_effort(self) -> str:
+        return self.raw.get("default_effort", "standard")
+
+    @property
+    def judge(self) -> dict[str, Any]:
+        return self.raw.get("judge") or {}
+
+    def enabled_workers(self, project: Project | None = None) -> dict[str, Worker]:
+        out = {k: w for k, w in self.workers.items() if w.enabled}
+        if project and project.workers:
+            out = {k: w for k, w in out.items() if k in project.workers}
+        return out
+
+
+def init_home(force: bool = False) -> Path:
+    h = home()
+    h.mkdir(parents=True, exist_ok=True)
+    cfg = h / "config.yaml"
+    if force or not cfg.exists():
+        cfg.write_text(DEFAULT_CONFIG)
+    proj = h / "projects.yaml"
+    if not proj.exists():
+        proj.write_text("projects: {}\n")
+    return h
+
+
+def _worker(name: str, d: dict[str, Any]) -> Worker:
+    known = {f for f in Worker.__dataclass_fields__}
+    unknown = set(d) - known
+    if unknown:
+        raise ValueError(f"worker {name}: unknown keys {sorted(unknown)}")
+    w = Worker(name=name, **d)
+    if w.type not in ("cli", "api"):
+        raise ValueError(f"worker {name}: type must be cli or api")
+    if w.type == "cli" and not (w.preset or w.command):
+        raise ValueError(f"worker {name}: cli workers need a preset or command")
+    if w.type == "cli" and w.preset and w.preset not in presets.PRESETS:
+        raise ValueError(f"worker {name}: unknown preset {w.preset!r}; choose from {sorted(presets.PRESETS)}")
+    if w.type == "api" and not (w.provider and w.model):
+        raise ValueError(f"worker {name}: api workers need provider and model")
+    return w
+
+
+def load() -> Config:
+    h = home()
+    cfg_path = h / "config.yaml"
+    if not cfg_path.exists():
+        init_home()
+    raw = yaml.safe_load(cfg_path.read_text()) or {}
+    workers = {n: _worker(n, d or {}) for n, d in (raw.get("workers") or {}).items()}
+    providers = raw.get("providers") or {}
+    for w in workers.values():
+        if w.type == "api" and w.provider not in providers:
+            raise ValueError(f"worker {w.name}: provider {w.provider!r} is not defined under providers")
+    projects = load_projects()
+    return Config(raw=raw, workers=workers, providers=providers, projects=projects)
+
+
+def load_projects() -> dict[str, Project]:
+    p = home() / "projects.yaml"
+    if not p.exists():
+        return {}
+    data = (yaml.safe_load(p.read_text()) or {}).get("projects") or {}
+    out = {}
+    for name, d in data.items():
+        d = dict(d)
+        d["path"] = Path(d["path"]).expanduser()
+        out[name] = Project(name=name, **d)
+    return out
+
+
+def save_projects(projects: dict[str, Project]) -> None:
+    data = {}
+    for name, p in projects.items():
+        d: dict[str, Any] = {"path": str(p.path)}
+        if p.test:
+            d["test"] = p.test
+        if p.workers:
+            d["workers"] = p.workers
+        if p.effort:
+            d["effort"] = p.effort
+        if p.isolation != "worktree":
+            d["isolation"] = p.isolation
+        data[name] = d
+    home().mkdir(parents=True, exist_ok=True)
+    (home() / "projects.yaml").write_text(yaml.safe_dump({"projects": data}, sort_keys=True))

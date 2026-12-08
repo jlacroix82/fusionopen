@@ -1,0 +1,219 @@
+"""`fo` command line."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from . import config, engine, ledger, worktree
+from .adapters import cli_agent
+from .orchestrator import make_plan
+
+
+def _cfg() -> config.Config:
+    return config.load()
+
+
+def cmd_init(a):
+    h = config.init_home(force=a.force)
+    print(f"FusionOpen home: {h}\nEdit {h / 'config.yaml'} to enable workers, then `fo doctor`.")
+
+
+def cmd_doctor(a):
+    cfg = _cfg()
+    print(f"home: {config.home()}\norchestrator: {cfg.orchestrator}\n")
+    for n, w in cfg.workers.items():
+        state = "on " if w.enabled else "off"
+        if w.type == "cli":
+            inst = "installed" if cli_agent.is_installed(w) else "NOT INSTALLED"
+            prof = w.profile_dir
+            signed = "profile ready" if prof.exists() and any(prof.iterdir()) else "no sign-in yet (fo auth " + n + ")"
+            extra = f"{inst}, {signed}" if w.preset != "opencode" else inst
+        else:
+            prov = cfg.providers.get(w.provider, {})
+            env = prov.get("api_key_env")
+            extra = f"{w.provider}/{w.model}, " + (("key set" if os.environ.get(env) else f"{env} not set") if env else "no key needed")
+        cool = " (cooling down)" if ledger.cooling(n) else ""
+        print(f"[{state}] {n:18} {w.type:3} {w.tier:6} {extra}{cool}")
+    print(f"\nprojects: {', '.join(cfg.projects) or 'none yet (fo project add <folder>)'}")
+
+
+def cmd_auth(a):
+    cfg = _cfg()
+    w = cfg.workers.get(a.worker)
+    if not w or w.type != "cli":
+        sys.exit(f"{a.worker} is not a cli worker")
+    cmd = cli_agent.login_command(w)
+    if not cmd:
+        sys.exit(f"no login command known for {a.worker}; set `login:` for it in config.yaml")
+    print(f"Signing in with the official {cmd[0]} CLI, profile {w.profile_dir}.\n"
+          "FusionOpen never reads the token; the CLI keeps it in that folder.\n"
+          )
+    subprocess.run(cmd, env=cli_agent.build_env(w))
+
+
+def cmd_project(a):
+    projects = config.load_projects()
+    if a.action == "list":
+        for n, p in projects.items():
+            print(f"{n:20} {p.path}  test={p.test or '-'} workers={p.workers or 'all'} effort={p.effort or 'default'}")
+        if not projects:
+            print("no projects yet: fo project add <folder>")
+        return
+    if a.action == "remove":
+        projects.pop(a.name, None)
+        config.save_projects(projects)
+        return
+    path = Path(a.path).expanduser().resolve()
+    if not path.is_dir():
+        sys.exit(f"{path} is not a folder")
+    name = a.name or path.name
+    projects[name] = config.Project(name=name, path=path, test=a.test,
+                                    workers=a.workers.split(",") if a.workers else None,
+                                    effort=a.effort, isolation="worktree" if worktree.is_git_repo(path) else "none")
+    config.save_projects(projects)
+    iso = "per-run git worktrees" if projects[name].isolation == "worktree" else "edits in place (not a git repo)"
+    print(f"registered {name} -> {path} ({iso})")
+    if not (path / "AGENTS.md").exists():
+        print("tip: add an AGENTS.md there; every agent reads the same project rules.")
+
+
+def _resolve_project(cfg, name: str | None):
+    if name:
+        if name not in cfg.projects:
+            sys.exit(f"unknown project {name}; see fo project list")
+        return cfg.projects[name]
+    cwd = Path.cwd().resolve()
+    for p in cfg.projects.values():
+        if cwd == p.path or p.path in cwd.parents:
+            return p
+    return None
+
+
+def cmd_run(a):
+    cfg = _cfg()
+    project = _resolve_project(cfg, a.project)
+    plan = make_plan(cfg, a.task, project, effort=a.effort, pattern=a.pattern,
+                     workers=a.workers.split(",") if a.workers else None, orchestrator=a.orchestrator)
+    print(f"plan: {plan.kind} / {plan.pattern} via {plan.orchestrator}: {' -> '.join(plan.workers)}")
+    if plan.reason:
+        print(f"      {plan.reason}")
+    for n, why in plan.skipped.items():
+        print(f"      skipped {n}: {why}")
+    if a.dry_run:
+        return
+    if plan.kind == "code" and project is None:
+        sys.exit("code tasks need a project: pass --project or run inside a registered folder")
+    out = engine.execute(cfg, plan, project, a.task)
+    print(f"\nrun {out.run_id}: {out.status}" + (f" by {out.winner}" if out.winner else ""))
+    if out.branch:
+        print(f"branch {out.branch}\n  review: fo diff {out.run_id}\n  merge:  fo accept {out.run_id}\n  drop:   fo discard {out.run_id}")
+    print("\n" + out.summary[-3000:])
+
+
+def cmd_runs(a):
+    for r in ledger.list_runs(a.limit, a.project):
+        print(f"{r['id']}  {r['project']:14} {r['status']:9} {r['pattern']:8} {r['winner'] or '-':14} {r['task']}")
+
+
+def cmd_show(a):
+    r = ledger.get_run(a.run_id)
+    print(ledger.dumps(r) if r else f"no run {a.run_id}")
+
+
+def cmd_diff(a):
+    cfg = _cfg()
+    r = ledger.get_run(a.run_id)
+    if not r or not r["branch"]:
+        sys.exit("that run has no branch")
+    print(worktree.diff(cfg.projects[r["project"]], r["branch"]))
+
+
+def cmd_accept(a):
+    print(engine.accept(_cfg(), a.run_id))
+
+
+def cmd_discard(a):
+    engine.discard(_cfg(), a.run_id)
+    print("discarded")
+
+
+def cmd_status(a):
+    cmd_doctor(a)
+    cd = ledger.cooldowns()
+    if cd:
+        print("\ncooling down:")
+        for c in cd:
+            print(f"  {c['worker']}: {c['reason'][:120]}")
+    print("\nrecent runs:")
+    cmd_runs(argparse.Namespace(limit=5, project=None))
+
+
+def cmd_mcp(a):
+    from .mcp_server import serve
+    serve(a.transport)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="fo", description="FusionOpen: one harness for all your agents and models")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("init", help="create ~/.fusionopen with a starter config")
+    s.add_argument("--force", action="store_true")
+    s.set_defaults(fn=cmd_init)
+
+    sub.add_parser("doctor", help="check workers, sign-ins, keys").set_defaults(fn=cmd_doctor)
+    sub.add_parser("status", help="workers, cooldowns, recent runs").set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("auth", help="sign in to a subscription CLI in its own profile")
+    s.add_argument("worker")
+    s.set_defaults(fn=cmd_auth)
+
+    s = sub.add_parser("project", help="register the folders FusionOpen may work in")
+    s.add_argument("action", choices=["add", "list", "remove"])
+    s.add_argument("path", nargs="?")
+    s.add_argument("--name")
+    s.add_argument("--test", help="command that must pass, e.g. 'pytest -q'")
+    s.add_argument("--workers", help="comma list of workers allowed in this project")
+    s.add_argument("--effort", choices=["standard", "high", "max"])
+    s.set_defaults(fn=cmd_project)
+
+    s = sub.add_parser("run", help="run a task")
+    s.add_argument("task")
+    s.add_argument("--project", "-p")
+    s.add_argument("--effort", "-e", choices=["standard", "high", "max"])
+    s.add_argument("--pattern", choices=["single", "cascade"])
+    s.add_argument("--workers", "-w", help="comma list: skip planning and use these, in order")
+    s.add_argument("--orchestrator", "-o", choices=["rules", "model"])
+    s.add_argument("--dry-run", action="store_true", help="show the plan only")
+    s.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("runs", help="list recent runs")
+    s.add_argument("--limit", type=int, default=20)
+    s.add_argument("--project")
+    s.set_defaults(fn=cmd_runs)
+
+    for name, fn, h in (("show", cmd_show, "run details"), ("diff", cmd_diff, "diff of a ready run"),
+                        ("accept", cmd_accept, "merge a ready run into the project"),
+                        ("discard", cmd_discard, "delete a run's branch")):
+        s = sub.add_parser(name, help=h)
+        s.add_argument("run_id")
+        s.set_defaults(fn=fn)
+
+    s = sub.add_parser("mcp", help="serve FusionOpen as an MCP server (for Hermes, Claude Code, Codex)")
+    s.add_argument("--transport", default="stdio", choices=["stdio", "streamable-http"])
+    s.set_defaults(fn=cmd_mcp)
+
+    a = p.parse_args(argv)
+    try:
+        a.fn(a)
+    except (RuntimeError, ValueError) as e:
+        sys.exit(f"error: {e}")
+
+
+if __name__ == "__main__":
+    main()

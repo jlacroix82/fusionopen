@@ -1,0 +1,152 @@
+# FusionOpen
+
+One local harness for every AI agent and model you pay for. Give it a task in any
+of your projects; it decides which agent should do it (Copilot Fusion-style
+routing), runs that agent in an isolated git worktree, checks the result, escalates
+if needed, and leaves a branch for you to review.
+
+- **Subscriptions as agents.** Claude Code, Codex, Antigravity, Gemini CLI and Copilot CLI
+  run as their official CLIs, signed in with their own login, each in its own profile folder.
+- **API keys and local models as models.** OpenRouter, OpenAI, Anthropic, OpenCode Zen,
+  and any OpenAI-compatible server (vLLM, llama.cpp, LM Studio, Ollama on your GPU).
+  Use them for answers, planning and judging, or as file-editing agents through OpenCode.
+- **Pick your orchestrator.** Rules, a planner model, or let Claude Code / Codex / Hermes
+  lead by calling FusionOpen over MCP.
+- **Your folders, your merge.** You register the folders it may work in. Every code
+  attempt happens on a `fo/...` branch in a separate worktree; nothing lands until `fo accept`.
+
+## Install
+
+```bash
+pip install -e ".[mcp]"      # Python 3.11+
+fo init                       # creates ~/.fusionopen/config.yaml
+fo doctor                     # which CLIs are installed, signed in, which keys are set
+```
+
+## Sign in and add keys
+
+```bash
+fo auth claude     # runs `claude auth login` into ~/.fusionopen/profiles/claude/default
+fo auth codex      # runs `codex login` (ChatGPT sign-in) into its own CODEX_HOME
+fo auth antigravity
+export OPENROUTER_API_KEY=...  ANTHROPIC_API_KEY=...  OPENAI_API_KEY=...  OPENCODE_API_KEY=...
+```
+
+Turn workers on or off and add your own in `~/.fusionopen/config.yaml`. Every CLI
+preset's command can be overridden there if a CLI's flags change.
+
+### Why sign-ins work this way (terms of service)
+
+- Anthropic allows Claude Free/Pro/Max sign-ins **only inside Claude Code and claude.ai**;
+  reusing the OAuth token in other software (including the Agent SDK) is prohibited.
+- Google allows running the **unmodified** Antigravity CLI headless or as a subagent, and
+  forbids reusing its tokens, using it as a raw model proxy, or pooling entitlements.
+- So FusionOpen never reads, copies or forwards any CLI's token. It only hands the official
+  CLI a whole task. API keys are the only credentials it uses directly.
+- Several accounts with one vendor: bind each to a project (`--workers`) rather than hopping
+  accounts whenever one hits its limit. When a worker hits a limit FusionOpen cools it down
+  and moves to the *next worker in the plan*, not to another account of the same vendor.
+
+## Register projects
+
+```bash
+fo project add ~/code/my-app --test "pytest -q"           # name defaults to the folder name
+fo project add D:/work/site --name site --workers codex,claude --effort high
+fo project list
+```
+
+Put an `AGENTS.md` in each project (symlink it as `CLAUDE.md` / `GEMINI.md`) so every agent
+follows the same rules.
+
+## Run tasks
+
+```bash
+fo run "Fix the flaky login test" -p my-app             # code: lands on a branch
+fo run "Why is startup slow?" -p my-app                 # ask: read-only answer
+fo run "Add rate limiting to the API" -p my-app -e high # cascade: cheap first, escalate on failure
+fo run "..." -w claude,codex --pattern cascade          # choose workers yourself
+fo run "..." --dry-run                                  # show the plan only
+fo runs ; fo show <run> ; fo diff <run> ; fo accept <run> ; fo discard <run>
+```
+
+Inside a registered folder `-p` is optional.
+
+### Patterns and effort
+
+| Effort | Pattern | What happens |
+| --- | --- | --- |
+| standard | single | First worker in the plan does it; later ones only take over if it can't run (error or usage limit). |
+| high | cascade | Workers try in order, cheap first. Each attempt is judged by the project's test command and, if `judge.worker` is set, a reviewer model. A rejected attempt's feedback goes to the next worker. |
+| max | cascade | Like high, but starts at the strong tier. |
+
+Kinds are guessed from the task: questions are **ask** (read-only), "review ..." is **review**
+(read-only), everything else is **code**.
+
+## Orchestrators
+
+```yaml
+orchestrator:
+  kind: rules            # rules only, no model call
+# or
+orchestrator:
+  kind: model
+  model: local-coder     # any api worker; falls back to rules if it fails
+```
+
+Override per run with `-o rules|model`.
+
+### Agent as orchestrator (Claude Code, Codex, Hermes)
+
+Run FusionOpen as an MCP server and let your favourite agent lead. It sees your projects
+and workers and calls `run_task` with the workers it wants (or none, to let FusionOpen plan).
+
+```bash
+claude mcp add fusionopen -- fo mcp            # Claude Code
+codex mcp add fusionopen -- fo mcp             # Codex
+```
+
+Hermes (`~/.hermes/config.yaml`):
+
+```yaml
+mcp_servers:
+  fusionopen:
+    command: fo
+    args: [mcp]
+```
+
+Tools: `list_projects`, `list_workers`, `plan_task`, `run_task`, `run_status`, `run_diff`,
+`recent_runs`. There is no merge tool on purpose: accepting work stays your step.
+
+## Local models on the RTX 5090
+
+Any OpenAI-compatible server works. For example with vLLM:
+
+```bash
+vllm serve Qwen/Qwen3-Coder-30B-A3B-Instruct --port 8000 --max-model-len 65536
+```
+
+then enable `local-coder` (answers, planning, judging) and `opencode-local`
+(file-editing agent via OpenCode) in the config.
+
+## Files
+
+```
+~/.fusionopen/
+  config.yaml        workers, providers, orchestrator, rules, judge
+  projects.yaml      the folders you registered
+  ledger.sqlite      runs, attempts, verdicts, cooldowns
+  profiles/<cli>/    each CLI's own sign-in, kept by that CLI
+  worktrees/         per-attempt git worktrees
+```
+
+## Status
+
+Phase 1 of the plan: CLI and API adapters, rules and model orchestrators, Single and
+Cascade, worktrees, ledger, MCP server. Next: Critique and Fan-out patterns, approval
+inbox and audit log, ACP transport, web dashboard.
+
+CLI flags verified: Claude Code (`-p`, `--output-format`, `--permission-mode`, `auth login`).
+Codex, Antigravity, Gemini, Copilot and OpenCode presets follow their documented headless
+modes; check `fo doctor` and override `command:` in config if a flag has changed.
+
+MIT licensed.

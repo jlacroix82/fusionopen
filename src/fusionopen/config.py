@@ -36,8 +36,15 @@ default_effort: standard
 
 # Providers for API keys and local servers. Keys are read from env vars, never stored here.
 providers:
+  # Any OpenAI-compatible local server. Common defaults (pick yours):
+  #   Ollama http://localhost:11434/v1   LM Studio http://localhost:1234/v1
+  #   llama.cpp server http://localhost:8080/v1   vLLM http://localhost:8000/v1
+  #   LocalAI http://localhost:8080/v1   Jan http://localhost:1337/v1
+  #   text-generation-webui http://localhost:5000/v1   KoboldCpp http://localhost:5001/v1
+  #   SGLang http://localhost:30000/v1
+  # `fo doctor` probes local endpoints: models list, a tiny chat, and tool calling.
   local:
-    base_url: http://localhost:8000/v1     # vLLM / llama.cpp / LM Studio / Ollama (:11434/v1)
+    base_url: http://localhost:11434/v1
   openrouter:
     base_url: https://openrouter.ai/api/v1
     api_key_env: OPENROUTER_API_KEY

@@ -40,6 +40,24 @@ def cmd_doctor(a):
         cool = " (cooling down)" if ledger.cooling(n) else ""
         print(f"[{state}] {n:18} {w.type:3} {w.tier:6} {extra}{cool}")
     print(f"\nprojects: {', '.join(cfg.projects) or 'none yet (fo project add <folder>)'}")
+    if getattr(a, "no_probe", False):
+        return
+    from .probe import probe_all
+    results = probe_all(cfg, include_remote=getattr(a, "remote", False))
+    if results:
+        print("\nendpoints (reachable, models, chat, tool calling):")
+        for r in results:
+            print("  " + r.line())
+
+
+def cmd_probe(a):
+    from .probe import probe
+    cfg = _cfg()
+    names = [a.provider] if a.provider else list(cfg.providers)
+    for n in names:
+        if n not in cfg.providers:
+            sys.exit(f"unknown provider {n}")
+        print(probe(cfg, n, model=a.model).line())
 
 
 def cmd_auth(a):
@@ -182,6 +200,7 @@ def cmd_discard(a):
 
 
 def cmd_status(a):
+    a.no_probe = True
     cmd_doctor(a)
     cd = ledger.cooldowns()
     if cd:
@@ -241,7 +260,16 @@ def main(argv=None):
     s.add_argument("--force", action="store_true")
     s.set_defaults(fn=cmd_init)
 
-    sub.add_parser("doctor", help="check workers, sign-ins, keys").set_defaults(fn=cmd_doctor)
+    s = sub.add_parser("doctor", help="check workers, sign-ins, keys and local endpoints")
+    s.add_argument("--remote", action="store_true",
+                   help="also probe remote providers used by enabled workers (spends a few tokens)")
+    s.add_argument("--no-probe", action="store_true", help="skip endpoint probes")
+    s.set_defaults(fn=cmd_doctor)
+
+    s = sub.add_parser("probe", help="test an endpoint: models list, chat, tool calling")
+    s.add_argument("provider", nargs="?", help="provider name from config.yaml (default: all)")
+    s.add_argument("--model", "-m")
+    s.set_defaults(fn=cmd_probe)
     sub.add_parser("status", help="workers, cooldowns, recent runs").set_defaults(fn=cmd_status)
 
     s = sub.add_parser("auth", help="sign in to a subscription CLI in its own profile")

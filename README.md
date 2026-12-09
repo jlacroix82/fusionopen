@@ -8,7 +8,7 @@ if needed, and leaves a branch for you to review.
 - **Subscriptions as agents.** Claude Code, Codex, Antigravity, Gemini CLI and Copilot CLI
   run as their official CLIs, signed in with their own login, each in its own profile folder.
 - **API keys and local models as models.** OpenRouter, OpenAI, Anthropic, OpenCode Zen,
-  and any OpenAI-compatible server (vLLM, llama.cpp, LM Studio, Ollama on your GPU).
+  and any OpenAI- or Anthropic-compatible server, including local ones (Ollama, LM Studio, llama.cpp, vLLM and more).
   Use them for answers, planning and judging, or as file-editing agents through OpenCode.
 - **Pick your orchestrator.** Rules, a planner model, or let Claude Code / Codex / Hermes
   lead by calling FusionOpen over MCP.
@@ -173,16 +173,66 @@ mcp_servers:
 Tools: `list_projects`, `list_workers`, `plan_task`, `run_task`, `run_status`, `run_diff`,
 `inbox`, `recent_runs`. There is no merge tool on purpose: accepting work stays your step.
 
-## Local models on the RTX 5090
+## Local Models
 
-Any OpenAI-compatible server works. For example with vLLM:
+Any local server that exposes an OpenAI-compatible API (`/v1/chat/completions`) works,
+and so does one with an Anthropic-compatible `/v1/messages` (set `kind: anthropic` on the
+provider). Point the `local` provider at yours:
+
+| Server | Default base URL |
+| --- | --- |
+| [Ollama](https://ollama.com) | `http://localhost:11434/v1` |
+| [LM Studio](https://lmstudio.ai) | `http://localhost:1234/v1` |
+| [llama.cpp server](https://github.com/ggml-org/llama.cpp) (`llama-server`) | `http://localhost:8080/v1` |
+| [vLLM](https://github.com/vllm-project/vllm) | `http://localhost:8000/v1` |
+| [LocalAI](https://localai.io) | `http://localhost:8080/v1` |
+| [Jan](https://jan.ai) | `http://localhost:1337/v1` |
+| [text-generation-webui](https://github.com/oobabooga/text-generation-webui) | `http://localhost:5000/v1` |
+| [KoboldCpp](https://github.com/LostRuins/koboldcpp) | `http://localhost:5001/v1` |
+| [SGLang](https://github.com/sgl-project/sglang) | `http://localhost:30000/v1` |
+
+These are each project's usual defaults; check your server's settings if you changed the port.
+A server on another machine on your network works too: use its address instead of `localhost`.
+
+```yaml
+providers:
+  local:
+    base_url: http://localhost:11434/v1   # Ollama
+workers:
+  local-coder:
+    type: api
+    provider: local
+    model: qwen3-coder                     # the model name your server uses
+    tier: cheap
+    enabled: true
+```
+
+Then enable `local-coder` (answers, planning, judging) and, if you have OpenCode installed,
+`opencode-local` (a file-editing agent driven by that model). Run several local servers by
+adding more providers (`local-ollama`, `local-vllm`, ...).
+
+Example: a coding model on a single large GPU with vLLM.
 
 ```bash
 vllm serve Qwen/Qwen3-Coder-30B-A3B-Instruct --port 8000 --max-model-len 65536
 ```
 
-then enable `local-coder` (answers, planning, judging) and `opencode-local`
-(file-editing agent via OpenCode) in the config.
+### Compatibility
+
+FusionOpen doesn't keep a list of supported servers: if it speaks the OpenAI or Anthropic API,
+it should work. What does vary is **tool calling**, which depends on both the server and the
+model (and sometimes a server flag, such as vLLM's `--enable-auto-tool-choice`). FusionOpen's
+api workers only need plain chat, so tool calling matters for the OpenCode-driven agent.
+
+`fo doctor` probes every local endpoint and shows what yours actually supports:
+
+```
+endpoints (reachable, models, chat, tool calling):
+  local          http://localhost:11434/v1  models=4  model=qwen3-coder  chat=yes  tools=yes
+```
+
+`fo probe <provider> [-m <model>]` tests one endpoint, and `fo doctor --remote` also probes
+the remote providers your enabled workers use (that spends a few tokens).
 
 ## Files
 

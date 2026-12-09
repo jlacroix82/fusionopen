@@ -59,15 +59,13 @@ jobs:
         if: failure()
         # Puts the tail of the failing step's output in an annotation, readable on the PR and via the API.
         run: |
-          python - "$RUNNER_TEMP/step.log" <<'PY'
-          import sys
-          try:
-              lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()[-40:]
-          except FileNotFoundError:
-              lines = ["(no step output captured)"]
-          body = "\n".join(lines).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-          print(f"::error title=${{ matrix.name }} py${{ matrix.python }} failure::{body}")
-          PY
+          log="$RUNNER_TEMP/step.log"
+          if [ -f "$log" ]; then
+            body=$(tail -n 40 "$log" | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+          else
+            body="no step output captured; the failure was before Install"
+          fi
+          echo "::error title=${{ matrix.name }} py${{ matrix.python }}::$body"
 
   package:
     name: Build pip package

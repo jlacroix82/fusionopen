@@ -55,6 +55,18 @@ def login_command(worker: Worker) -> list[str]:
     return worker.login or p.get("login") or []
 
 
+def resolve(cmd: list[str]) -> list[str] | None:
+    """Return cmd with its program replaced by the full path PATH lookup finds, or None.
+
+    On Windows, npm-installed CLIs such as ``claude`` are ``claude.cmd`` shims that
+    CreateProcess will not find from the bare name, so the full path is required there.
+    """
+    if not cmd:
+        return None
+    exe = shutil.which(cmd[0])
+    return [exe, *cmd[1:]] if exe else None
+
+
 def is_installed(worker: Worker) -> bool:
     cmd = worker.command or presets.PRESETS.get(worker.preset or "", {}).get("command") or [""]
     return shutil.which(cmd[0]) is not None
@@ -73,11 +85,13 @@ def _parse(worker: Worker, stdout: str) -> str:
 
 def run_cli(worker: Worker, prompt: str, workdir: Path | None, readonly: bool = False) -> Result:
     cmd = build_command(worker, prompt, readonly)
-    if shutil.which(cmd[0]) is None:
+    resolved = resolve(cmd)
+    if resolved is None:
         return Result(worker.name, False, f"{cmd[0]} is not installed or not on PATH")
+    cmd = resolved
     try:
         proc = subprocess.run(cmd, cwd=str(workdir) if workdir else None, env=build_env(worker),
-                              capture_output=True, text=True, timeout=worker.timeout,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=worker.timeout,
                               stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return Result(worker.name, False, f"timed out after {worker.timeout}s")

@@ -10,7 +10,7 @@ from .config import Project, home
 
 
 def _git(path: Path, *args: str, check: bool = True) -> str:
-    proc = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+    proc = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and proc.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
     return proc.stdout.strip()
@@ -18,7 +18,7 @@ def _git(path: Path, *args: str, check: bool = True) -> str:
 
 def is_git_repo(path: Path) -> bool:
     return subprocess.run(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"],
-                          capture_output=True, text=True).returncode == 0
+                          capture_output=True, text=True, encoding="utf-8", errors="replace").returncode == 0
 
 
 def create(project: Project, run_id: str, label: str) -> tuple[Path, str]:

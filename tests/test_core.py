@@ -153,3 +153,15 @@ def test_mcp_server_imports_and_lists(fo_home):
     from fusionopen import mcp_server
     assert mcp_server.list_projects() == []
     assert any(w["name"] == "claude" for w in mcp_server.list_workers())
+
+
+def test_resolve_uses_full_path_from_path_lookup():
+    import sys
+    from pathlib import Path
+    from fusionopen.adapters import cli_agent
+    assert cli_agent.resolve(["definitely-not-a-real-cli-xyz", "-p", "x"]) is None
+    assert cli_agent.resolve([]) is None
+    exe = Path(sys.executable)
+    out = cli_agent.resolve([exe.name, "--version"])
+    if out is not None:  # python may not be on PATH under its exact name
+        assert Path(out[0]).is_absolute() and out[1:] == ["--version"]

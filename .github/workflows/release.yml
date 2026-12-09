@@ -1,0 +1,114 @@
+name: Release
+
+# Push a tag like v0.2.0 to build everything and publish a GitHub Release.
+# Run it by hand (workflow_dispatch) to build the same files as workflow artifacts without a release.
+# Pull requests that touch packaging build and smoke-test everything too, but never publish.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "packaging/**"
+      - "pyproject.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: pip package (sdist + wheel)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Check tag matches pyproject version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "tag ${GITHUB_REF_NAME} != pyproject version $v"; exit 1; }
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pip-package
+          path: dist/*
+
+  executable:
+    name: fo executable (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Older Ubuntu images keep the glibc requirement low so the binary runs on more distros.
+          - { name: linux-x64,     os: ubuntu-22.04 }
+          - { name: linux-arm64,   os: ubuntu-22.04-arm }
+          - { name: windows-x64,   os: windows-latest }
+          - { name: windows-x86,   os: windows-latest, arch: x86 }
+          - { name: windows-arm64, os: windows-11-arm }
+          - { name: macos-arm64,   os: macos-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          architecture: ${{ matrix.arch || '' }}
+      - name: Install
+        run: python -m pip install --prefer-binary . pyinstaller
+      - name: Build single-file executable
+        run: |
+          pyinstaller --onefile --clean --noconfirm --name fo --collect-data fusionopen \
+            packaging/fo_entry.py 2>&1 | tee "$RUNNER_TEMP/step.log"; exit ${PIPESTATUS[0]}
+      - name: Smoke test
+        env:
+          FUSIONOPEN_HOME: ${{ runner.temp }}/fohome
+        run: |
+          { ./dist/fo --help && ./dist/fo init && ./dist/fo status; } 2>&1 | tee "$RUNNER_TEMP/step.log"; exit ${PIPESTATUS[0]}
+      - name: Show the failure on the PR
+        if: failure()
+        run: |
+          log="$RUNNER_TEMP/step.log"
+          body="no step output captured"
+          [ -f "$log" ] && body=$(tail -n 40 "$log" | tr -d '\r' | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')
+          echo "::error title=fo-${{ matrix.name }}::$body"
+      - name: Name the file for this platform
+        run: |
+          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
+          mkdir out
+          mv "dist/fo$ext" "out/fo-${{ matrix.name }}$ext"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fo-${{ matrix.name }}
+          path: out/*
+
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [package, executable]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Checksums
+        run: cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" files/*
+          --repo "$GITHUB_REPOSITORY"
+          --title "FusionOpen $GITHUB_REF_NAME"
+          --generate-notes

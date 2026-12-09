@@ -58,12 +58,12 @@ def _path():
 
 def load() -> list[dict]:
     p = _path()
-    return (yaml.safe_load(p.read_text()) or {}).get("schedules", []) if p.exists() else []
+    return (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("schedules", []) if p.exists() else []
 
 
 def save(items: list[dict]) -> None:
     config.home().mkdir(parents=True, exist_ok=True)
-    _path().write_text(yaml.safe_dump({"schedules": items}, sort_keys=False))
+    _path().write_text(yaml.safe_dump({"schedules": items}, sort_keys=False), encoding="utf-8")
 
 
 def add(cron: str, task: str, project: str, effort: str | None = None, pattern: str | None = None,

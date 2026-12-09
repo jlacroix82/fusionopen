@@ -71,7 +71,10 @@ def cmd_auth(a):
     print(f"Signing in with the official {cmd[0]} CLI, profile {w.profile_dir}.\n"
           "FusionOpen never reads the token; the CLI keeps it in that folder.\n"
           )
-    subprocess.run(cmd, env=cli_agent.build_env(w))
+    resolved = cli_agent.resolve(cmd)
+    if resolved is None:
+        sys.exit(f"{cmd[0]} is not installed or not on PATH")
+    subprocess.run(resolved, env=cli_agent.build_env(w))
 
 
 def cmd_project(a):
@@ -253,6 +256,10 @@ def cmd_mcp(a):
 
 
 def main(argv=None):
+    # Agent output can hold any Unicode; a legacy Windows console code page must not crash on it.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     p = argparse.ArgumentParser(prog="fo", description="FusionOpen: one harness for all your agents and models")
     sub = p.add_subparsers(dest="cmd", required=True)
 

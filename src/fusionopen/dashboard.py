@@ -69,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             if path == "/":
-                html = resources.files("fusionopen").joinpath("dashboard.html").read_text()
+                html = resources.files("fusionopen").joinpath("dashboard.html").read_text(encoding="utf-8")
                 return self._send(200, html.replace("__TOKEN__", TOKEN).encode(), "text/html; charset=utf-8")
             if path == "/api/state":
                 return self._send(200, state())

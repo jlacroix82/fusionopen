@@ -43,7 +43,7 @@ class DiffStats:
 
 def stats(project: Project, branch: str) -> DiffStats:
     def git(*a):
-        return subprocess.run(["git", "-C", str(project.path), *a], capture_output=True, text=True).stdout
+        return subprocess.run(["git", "-C", str(project.path), *a], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
     base = git("merge-base", "HEAD", branch).strip()
     s = DiffStats()
     for line in git("diff", "--numstat", f"{base}..{branch}").splitlines():

@@ -20,9 +20,10 @@ def fo_home(tmp_path, monkeypatch):
 def repo(tmp_path):
     r = tmp_path / "proj"
     r.mkdir()
-    for args in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+    for args in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
+                 ["config", "core.autocrlf", "false"]):
         subprocess.run(["git", "-C", str(r), *args], check=True)
-    (r / "app.txt").write_text("hello\n")
+    (r / "app.txt").write_text("hello\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(r), "add", "."], check=True)
     subprocess.run(["git", "-C", str(r), "commit", "-q", "-m", "init"], check=True)
     return r

@@ -59,7 +59,7 @@ def _judge_tests(project: Project, workdir: Path) -> tuple[bool | None, str]:
     """(passed, detail). passed is None when the project has no test command."""
     if not project.test:
         return None, "no test command configured"
-    proc = subprocess.run(project.test, shell=True, cwd=workdir, capture_output=True, text=True, timeout=3600)
+    proc = subprocess.run(project.test, shell=True, cwd=workdir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600)
     tail = (proc.stdout + proc.stderr)[-3000:]
     return proc.returncode == 0, f"`{project.test}` exited {proc.returncode}\n{tail}"
 

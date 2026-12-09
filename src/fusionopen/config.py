@@ -191,10 +191,10 @@ def init_home(force: bool = False) -> Path:
     h.mkdir(parents=True, exist_ok=True)
     cfg = h / "config.yaml"
     if force or not cfg.exists():
-        cfg.write_text(DEFAULT_CONFIG)
+        cfg.write_text(DEFAULT_CONFIG, encoding="utf-8")
     proj = h / "projects.yaml"
     if not proj.exists():
-        proj.write_text("projects: {}\n")
+        proj.write_text("projects: {}\n", encoding="utf-8")
     return h
 
 
@@ -220,7 +220,7 @@ def load() -> Config:
     cfg_path = h / "config.yaml"
     if not cfg_path.exists():
         init_home()
-    raw = yaml.safe_load(cfg_path.read_text()) or {}
+    raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
     workers = {n: _worker(n, d or {}) for n, d in (raw.get("workers") or {}).items()}
     providers = raw.get("providers") or {}
     for w in workers.values():
@@ -234,7 +234,7 @@ def load_projects() -> dict[str, Project]:
     p = home() / "projects.yaml"
     if not p.exists():
         return {}
-    data = (yaml.safe_load(p.read_text()) or {}).get("projects") or {}
+    data = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("projects") or {}
     out = {}
     for name, d in data.items():
         d = dict(d)
@@ -259,4 +259,4 @@ def save_projects(projects: dict[str, Project]) -> None:
             d["policy"] = p.policy
         data[name] = d
     home().mkdir(parents=True, exist_ok=True)
-    (home() / "projects.yaml").write_text(yaml.safe_dump({"projects": data}, sort_keys=True))
+    (home() / "projects.yaml").write_text(yaml.safe_dump({"projects": data}, sort_keys=True), encoding="utf-8")

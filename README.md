@@ -23,6 +23,52 @@ fo init                       # creates ~/.fusionopen/config.yaml
 fo doctor                     # which CLIs are installed, signed in, which keys are set
 ```
 
+### Platforms
+
+FusionOpen is pure Python with one dependency (PyYAML), so the same package runs on
+every OS and chip. CI runs the full test suite on each of these on every push:
+
+| OS | x64 | ARM64 | x86 (32-bit) |
+|---|---|---|---|
+| Linux | yes | yes | n/a |
+| Windows 10/11 | yes | yes | yes |
+| macOS | not tested | yes | n/a |
+
+You also need `git` on PATH (for worktrees), plus whichever agent CLIs you enable. Those
+CLIs come with their own per-platform installers; on Windows, npm-installed CLIs such as
+`claude.cmd` are found the same way as on Linux.
+
+**From a release (no Python needed).** Each GitHub Release has a single-file `fo`
+executable per platform: `fo-linux-x64`, `fo-linux-arm64`, `fo-windows-x64.exe`,
+`fo-windows-arm64.exe`, `fo-windows-x86.exe`, `fo-macos-arm64`, plus `SHA256SUMS.txt`.
+Download yours, put it on PATH (on Linux and macOS, `chmod +x` it first), and run `fo init`.
+The executable has the dashboard built in. MCP support needs the pip install with `[mcp]`.
+
+**From the pip package.** Releases also carry a wheel and sdist:
+
+```bash
+pip install fusionopen-0.1.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.1.0-py3-none-any.whl    # Windows
+```
+
+On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,
+or run `py -m fusionopen`.
+
+### Building it yourself
+
+```bash
+pip install build pyinstaller
+python -m build                                   # dist/*.whl and dist/*.tar.gz
+pyinstaller --onefile --name fo --collect-data fusionopen packaging/fo_entry.py
+                                                  # dist/fo (dist\fo.exe on Windows)
+```
+
+PyInstaller builds for the machine it runs on, so build on each OS and chip you need.
+The release workflow (`.github/workflows/release.yml`) does that on GitHub's hosted runners:
+push a tag that matches the version in `pyproject.toml` (for example `v0.1.0`) and it builds
+the wheel, sdist and every executable, smoke-tests each one, and publishes the Release.
+Run it by hand from the Actions tab to get the same files as build artifacts without a release.
+
 ## Sign in and add keys
 
 ```bash

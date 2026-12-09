@@ -18,6 +18,9 @@ class Result:
 
 def run_worker(cfg: Config, worker: Worker, prompt: str, workdir: Path | None,
                readonly: bool = False) -> Result:
+    if worker.type == "cli" and worker.transport == "acp":
+        from .acp_client import run_acp
+        return run_acp(worker, prompt, workdir, readonly=readonly)
     if worker.type == "cli":
         from .cli_agent import run_cli
         return run_cli(worker, prompt, workdir, readonly=readonly)

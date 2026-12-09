@@ -90,7 +90,7 @@ async function refresh() {
     ["Task", r => esc(r.task)],
     ["", r => `<button onclick="show('${r.id}')">Diff</button> <button class="primary" onclick="accept('${r.id}', ${r.status==="blocked"})">Merge</button> <button onclick="discard('${r.id}')">Discard</button>`]]);
   $("#workers").innerHTML = table(s.workers, [
-    ["Worker", w => esc(w.name)], ["Type", w => esc(w.type) + " · " + esc(w.tier)], ["Uses", w => esc(w.detail)],
+    ["Worker", w => esc(w.name)], ["Type", w => esc(w.type) + (w.transport === "acp" ? " (ACP)" : "") + " · " + esc(w.tier)], ["Uses", w => esc(w.detail)],
     ["State", w => !w.enabled ? '<span class="muted">off</span>' : w.cooling ? '<span class="warn">cooling down</span>' :
       (w.installed === false ? '<span class="bad">not installed</span>' : '<span class="ok">ready</span>')]]);
   $("#schedules").innerHTML = table(s.schedules, [

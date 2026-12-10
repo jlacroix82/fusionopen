@@ -28,6 +28,7 @@ def state() -> dict:
                "cooling": ledger.cooling(n), "detail": w.model or w.preset}
         if w.type == "cli":
             row["installed"] = cli_agent.is_installed(w)
+            row["transport"] = w.transport
         workers.append(row)
     return {
         "orchestrator": cfg.orchestrator,

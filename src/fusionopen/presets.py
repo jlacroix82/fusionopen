@@ -5,7 +5,9 @@ inside a per-profile config folder. FusionOpen never reads or forwards the
 tokens those CLIs store: it only hands them whole tasks. That is what keeps
 subscription use within Anthropic's and Google's terms (see README).
 
-Placeholders: {prompt} {model} {profile_dir}. Flags drift between CLI
+Placeholders: {prompt} {model} {profile_dir}. `acp_command` starts the CLI's
+Agent Client Protocol server for workers with `transport: acp`; presets without
+it (Claude Code, Codex) only run in print mode. Flags drift between CLI
 releases, so every field can be overridden per worker in config.yaml.
 """
 
@@ -41,6 +43,7 @@ PRESETS: dict[str, dict] = {
         "login": ["agy"],
         "profile_env": None,
         "output": "text",
+        "acp_command": ["agy", "acp"],
     },
     "gemini": {
         "binary": "gemini",
@@ -49,6 +52,7 @@ PRESETS: dict[str, dict] = {
         "login": ["gemini"],
         "profile_env": None,
         "output": "text",
+        "acp_command": ["gemini", "--acp"],
     },
     "copilot": {
         "binary": "copilot",
@@ -57,6 +61,7 @@ PRESETS: dict[str, dict] = {
         "login": ["copilot"],
         "profile_env": None,
         "output": "text",
+        "acp_command": ["copilot", "--acp"],
     },
     "opencode": {
         # OpenCode turns any API-key or local model into a file-editing agent.
@@ -66,6 +71,7 @@ PRESETS: dict[str, dict] = {
         "login": ["opencode", "auth", "login"],
         "profile_env": "XDG_DATA_HOME",
         "output": "text",
+        "acp_command": ["opencode", "acp"],
     },
 }
 

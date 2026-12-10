@@ -33,6 +33,8 @@ def cmd_doctor(a):
             prof = w.profile_dir
             signed = "profile ready" if prof.exists() and any(prof.iterdir()) else "no sign-in yet (fo auth " + n + ")"
             extra = f"{inst}, {signed}" if w.preset != "opencode" else inst
+            if w.transport == "acp":
+                extra += ", " + _acp_status(w, a) if cli_agent.is_installed(w) else ", transport acp"
         else:
             prov = cfg.providers.get(w.provider, {})
             env = prov.get("api_key_env")
@@ -48,6 +50,14 @@ def cmd_doctor(a):
         print("\nendpoints (reachable, models, chat, tool calling):")
         for r in results:
             print("  " + r.line())
+
+
+def _acp_status(w, a) -> str:
+    if getattr(a, "no_probe", False):
+        return "transport acp"
+    from .adapters.acp_client import handshake
+    ok, detail = handshake(w)
+    return detail if ok else "transport acp: " + detail
 
 
 def cmd_probe(a):

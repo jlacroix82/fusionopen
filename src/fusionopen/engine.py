@@ -86,7 +86,14 @@ def _run(cfg: Config, rid: str, name: str, prompt: str, workdir: Path | None, ro
         ledger.cool_down(name, COOLDOWN_SECONDS, res.output[-300:])
         audit.log("cooldown", run_id=rid, worker=name)
     ledger.add_attempt(rid, name, role, res.ok, res.rate_limited, None if res.ok else "error", res.output, t0)
-    audit.log("attempt", run_id=rid, worker=name, role=role, ok=res.ok, rate_limited=res.rate_limited)
+    extra = {}
+    if res.meta.get("transport") == "acp":
+        calls = res.meta.get("tool_calls") or []
+        denied = [p for p in res.meta.get("permissions") or [] if not p.get("allowed")]
+        extra = {"transport": "acp", "stop_reason": res.meta.get("stop_reason"),
+                 "tool_calls": [{k: c.get(k) for k in ("kind", "title", "status")} for c in calls][:200],
+                 "denied": denied[:50], "refused_writes": res.meta.get("refused_writes", [])[:50]}
+    audit.log("attempt", run_id=rid, worker=name, role=role, ok=res.ok, rate_limited=res.rate_limited, **extra)
     return res
 
 

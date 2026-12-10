@@ -68,7 +68,11 @@ def resolve(cmd: list[str]) -> list[str] | None:
 
 
 def is_installed(worker: Worker) -> bool:
-    cmd = worker.command or presets.PRESETS.get(worker.preset or "", {}).get("command") or [""]
+    p = presets.PRESETS.get(worker.preset or "", {})
+    if worker.transport == "acp":
+        cmd = worker.acp_command or p.get("acp_command") or [""]
+    else:
+        cmd = worker.command or p.get("command") or [""]
     return shutil.which(cmd[0]) is not None
 
 

@@ -79,6 +79,7 @@ workers:
   antigravity:
     type: cli
     preset: agy
+    transport: acp          # talk to `agy acp` over the Agent Client Protocol (or: print)
     profile: default
     tier: strong
     enabled: false
@@ -139,6 +140,10 @@ class Worker:
     login: list[str] | None = None
     env: dict[str, str] = field(default_factory=dict)
     timeout: int = 3600
+    transport: str = "print"  # cli workers: print (headless -p mode) | acp (Agent Client Protocol)
+    acp_command: list[str] | None = None  # override the preset's ACP server command
+    acp_mode: str | None = None  # session mode to select after session/new (agent-specific id)
+    acp_readonly_mode: str | None = None  # session mode for read-only runs (ask/review)
 
     @property
     def profile_dir(self) -> Path:
@@ -206,10 +211,21 @@ def _worker(name: str, d: dict[str, Any]) -> Worker:
     w = Worker(name=name, **d)
     if w.type not in ("cli", "api"):
         raise ValueError(f"worker {name}: type must be cli or api")
-    if w.type == "cli" and not (w.preset or w.command):
+    if w.type == "cli" and not (w.preset or w.command or (w.transport == "acp" and w.acp_command)):
         raise ValueError(f"worker {name}: cli workers need a preset or command")
     if w.type == "cli" and w.preset and w.preset not in presets.PRESETS:
         raise ValueError(f"worker {name}: unknown preset {w.preset!r}; choose from {sorted(presets.PRESETS)}")
+    if w.transport not in ("print", "acp"):
+        raise ValueError(f"worker {name}: transport must be print or acp")
+    if w.transport == "acp":
+        if w.type != "cli":
+            raise ValueError(f"worker {name}: transport acp is only for cli workers")
+        if w.preset == "claude":
+            raise ValueError(f"worker {name}: Claude Code has no ACP server of its own; the ACP adapters for it "
+                             "use the Agent SDK, which Anthropic does not allow with a subscription sign-in. "
+                             "Use transport: print")
+        if not (w.acp_command or presets.PRESETS.get(w.preset or "", {}).get("acp_command")):
+            raise ValueError(f"worker {name}: preset {w.preset!r} has no ACP server; set acp_command or use transport: print")
     if w.type == "api" and not (w.provider and w.model):
         raise ValueError(f"worker {name}: api workers need provider and model")
     return w

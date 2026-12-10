@@ -93,6 +93,60 @@ preset's command can be overridden there if a CLI's flags change.
   accounts whenever one hits its limit. When a worker hits a limit FusionOpen cools it down
   and moves to the *next worker in the plan*, not to another account of the same vendor.
 
+## Two ways to drive a CLI: print mode and ACP
+
+Every cli worker has a `transport`:
+
+- **`print`** (default) runs the CLI's headless one-shot mode (`claude -p`, `codex exec`, ...)
+  and reads what it prints.
+- **`acp`** starts the CLI's own [Agent Client Protocol](https://agentclientprotocol.com)
+  server and talks JSON-RPC to it over stdin/stdout, the way an editor such as Zed does.
+  FusionOpen opens one session in the run's worktree, sends the task as one prompt and
+  collects the answer.
+
+What ACP adds:
+
+- **A real outcome.** The agent reports why it stopped (`end_turn`, `refusal`, `max_tokens`,
+  ...) instead of FusionOpen guessing from an exit code.
+- **Tool calls in the audit log.** Each attempt's `fo audit` record lists the agent's tool
+  calls (kind, title, status), any permission FusionOpen refused, and any refused write.
+- **FusionOpen answers the permission prompts.** In read-only runs (ask, review, critique
+  reviewers) it allows reads and searches and refuses edits, deletes and commands itself,
+  instead of relying on a CLI flag. In code runs it allows each action once.
+- **File access stays in the worktree.** Reads and writes the agent sends through the client
+  are refused outside the run's folder, and every write is refused in read-only runs.
+- **Clean timeouts.** On timeout FusionOpen sends `session/cancel` before stopping the process.
+
+| Preset | ACP server command | Notes |
+|---|---|---|
+| `agy` (Antigravity) | `agy acp` | Default for the `antigravity` worker. |
+| `gemini` | `gemini --acp` | |
+| `copilot` | `copilot --acp` | |
+| `opencode` | `opencode acp` | The model comes from OpenCode's own config, not `model:`. |
+| `codex` | none | Codex has no built-in ACP server; it stays on print mode. You can point `acp_command` at a separate adapter if you choose one. |
+| `claude` | not allowed | Claude Code has no ACP server of its own. The ACP adapters for it run on the Agent SDK, which Anthropic does not allow with a subscription sign-in, so config loading rejects `transport: acp` for it. |
+
+```yaml
+workers:
+  gemini:
+    type: cli
+    preset: gemini
+    transport: acp
+    acp_mode: null            # optional: a session mode id to select after the session opens
+    acp_readonly_mode: null   # optional: a session mode for read-only runs
+  my-agent:                   # any other ACP agent
+    type: cli
+    transport: acp
+    acp_command: [my-agent, --acp]
+```
+
+`fo doctor` checks each ACP worker by starting its server and running only the `initialize`
+handshake. That sends no prompt and uses no quota. It shows the protocol version, the
+agent's name and version, and the sign-in methods it offers.
+
+ACP does not change the sign-in rules above. The CLI still signs in with its own login and
+keeps its own token, and FusionOpen still only hands it whole tasks.
+
 ## Register projects
 
 ```bash
@@ -297,12 +351,10 @@ the remote providers your enabled workers use (that spends a few tokens).
 
 Done: CLI and API adapters, rules and model orchestrators, Single / Cascade / Critique /
 Fan-out, worktrees, ledger, hard floors, auto-merge with reviewer circuit breaker, inbox,
-audit log, MCP server, web dashboard, scheduled runs.
-
-Not yet: ACP transport (CLIs are driven through their headless print modes today).
+audit log, MCP server, web dashboard, scheduled runs, ACP transport.
 
 CLI flags verified: Claude Code (`-p`, `--output-format`, `--permission-mode`, `auth login`).
 Codex, Antigravity, Gemini, Copilot and OpenCode presets follow their documented headless
-modes; check `fo doctor` and override `command:` in config if a flag has changed.
+and ACP modes (tested against a protocol-level fake agent, not the live CLIs); check `fo doctor` and override `command:` in config if a flag has changed.
 
 MIT licensed.

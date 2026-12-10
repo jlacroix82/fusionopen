@@ -65,4 +65,15 @@ def remove(project: Project, workdir: Path, branch: str, delete_branch: bool) ->
 
 
 def merge(project: Project, branch: str) -> str:
-    return _git(project.path, "merge", "--no-ff", "-m", f"Merge {branch} (FusionOpen)", branch)
+    """Merge a run's branch into the project's checkout. On a conflict the merge is aborted,
+    so the checkout is left exactly as it was and the branch stays for review."""
+    if _git(project.path, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False):
+        raise RuntimeError(f"{project.path} is in the middle of another merge; finish or abort it first")
+    proc = subprocess.run(["git", "-C", str(project.path), "merge", "--no-ff", "-m",
+                           f"Merge {branch} (FusionOpen)", branch], capture_output=True, text=True)
+    if proc.returncode == 0:
+        return proc.stdout.strip()
+    subprocess.run(["git", "-C", str(project.path), "merge", "--abort"], capture_output=True)
+    why = "\n".join(x.strip() for x in (proc.stdout, proc.stderr) if x.strip())
+    raise RuntimeError(f"could not merge {branch} into {project.name}; nothing was changed. "
+                       f"Resolve it by hand (git merge {branch}) or discard the run.\n{why}")

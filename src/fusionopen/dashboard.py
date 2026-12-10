@@ -11,6 +11,7 @@ import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
+from pathlib import Path
 from urllib.parse import urlparse
 
 from . import audit, config, engine, ledger, schedule, worktree
@@ -25,7 +26,8 @@ def state() -> dict:
     workers = []
     for n, w in cfg.workers.items():
         row = {"name": n, "type": w.type, "tier": w.tier, "enabled": w.enabled,
-               "cooling": ledger.cooling(n), "detail": w.model or w.preset}
+               "cooling": ledger.cooling(n),
+               "detail": w.model or w.preset or (Path(w.command[0]).name if w.command else "")}
         if w.type == "cli":
             row["installed"] = cli_agent.is_installed(w)
             row["transport"] = w.transport

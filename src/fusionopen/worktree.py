@@ -6,18 +6,19 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import exe
 from .config import Project, home
 
 
 def _git(path: Path, *args: str, check: bool = True) -> str:
-    proc = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    proc = subprocess.run([exe.git(), "-C", str(path), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and proc.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
     return proc.stdout.strip()
 
 
 def is_git_repo(path: Path) -> bool:
-    return subprocess.run(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"],
+    return subprocess.run([exe.git(), "-C", str(path), "rev-parse", "--is-inside-work-tree"],
                           capture_output=True, text=True, encoding="utf-8", errors="replace").returncode == 0
 
 
@@ -56,12 +57,12 @@ def diff(project: Project, branch: str) -> str:
 def remove(project: Project, workdir: Path, branch: str, delete_branch: bool) -> None:
     if not branch:
         return
-    subprocess.run(["git", "-C", str(project.path), "worktree", "remove", "--force", str(workdir)],
+    subprocess.run([exe.git(), "-C", str(project.path), "worktree", "remove", "--force", str(workdir)],
                    capture_output=True)
     if workdir.exists():
         shutil.rmtree(workdir, ignore_errors=True)
     if delete_branch:
-        subprocess.run(["git", "-C", str(project.path), "branch", "-D", branch], capture_output=True)
+        subprocess.run([exe.git(), "-C", str(project.path), "branch", "-D", branch], capture_output=True)
 
 
 def merge(project: Project, branch: str) -> str:

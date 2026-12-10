@@ -294,6 +294,8 @@ def execute(cfg: Config, plan: Plan, project: Project | None, task: str) -> Outc
         return _sequential(cfg, plan, project, task, rid)
     except Exception as e:  # keep the ledger honest on crashes
         _fail(rid, f"{type(e).__name__}: {e}")
+        import traceback
+        audit.log("run_crashed", run_id=rid, traceback=traceback.format_exc()[-4000:])
         raise
 
 

@@ -8,7 +8,7 @@ from fusionopen import config, engine, ledger, orchestrator, worktree
 from fusionopen.adapters import cli_agent
 from fusionopen.cli import main
 
-from .conftest import write_config
+from .conftest import ALWAYS_PASS, has_word, write_config
 
 
 def cli_worker(cmd, tier="strong"):
@@ -61,7 +61,7 @@ def test_cascade_escalates_then_accept_merges(fo_home, fake_agents, repo):
         "limited": cli_worker(fake_agents["limit"]),
         "strong": cli_worker(fake_agents["edit"]),
     }, rules=[{"when": {"kind": "code"}, "pattern": "cascade", "workers": ["cheap", "limited", "strong"]}])
-    main(["project", "add", str(repo), "--name", "demo", "--test", "grep -q edited app.txt"])
+    main(["project", "add", str(repo), "--name", "demo", "--test", has_word("edited")])
     cfg = config.load()
     plan = orchestrator.make_plan(cfg, "append a line", cfg.projects["demo"], effort="high")
     out = engine.execute(cfg, plan, cfg.projects["demo"], "append a line")

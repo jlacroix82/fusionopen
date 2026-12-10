@@ -65,4 +65,9 @@ def remove(project: Project, workdir: Path, branch: str, delete_branch: bool) ->
 
 
 def merge(project: Project, branch: str) -> str:
-    return _git(project.path, "merge", "--no-ff", "-m", f"Merge {branch} (FusionOpen)", branch)
+    # The merge commit is the user's, so use their git identity; fall back to
+    # FusionOpen's only when none is set (a fresh machine), where git would refuse.
+    ident: list[str] = []
+    if not _git(project.path, "config", "user.email", check=False):
+        ident = ["-c", "user.name=FusionOpen", "-c", "user.email=fusionopen@localhost"]
+    return _git(project.path, *ident, "merge", "--no-ff", "-m", f"Merge {branch} (FusionOpen)", branch)

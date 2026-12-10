@@ -56,6 +56,14 @@ def fake_agents(tmp_path):
     return paths
 
 
+def has_word(word, file="app.txt"):
+    """A project test command that passes when `word` is in `file`, in any shell (sh or cmd.exe)."""
+    return f'"{sys.executable}" -c "import sys; sys.exit(0 if \'{word}\' in open(\'{file}\').read() else 1)"'
+
+
+ALWAYS_PASS = f'"{sys.executable}" -c "pass"'
+
+
 def write_config(home, workers, rules=None, extra=None):
     raw = yaml.safe_load((home / "config.yaml").read_text())
     raw["workers"] = workers

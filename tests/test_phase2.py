@@ -3,7 +3,7 @@ import subprocess
 from fusionopen import audit, config, engine, ledger, orchestrator, policy
 from fusionopen.cli import main
 
-from .conftest import write_config
+from .conftest import ALWAYS_PASS, has_word, write_config
 
 
 def cli(cmd, tier="strong", **kw):
@@ -22,7 +22,7 @@ def _run(task, pattern, workers, effort="high"):
 def test_critique_revises_with_reviewer_feedback(fo_home, fake_agents, repo):
     write_config(fo_home, {"impl": cli(fake_agents["reviser"]), "rev": cli(fake_agents["critic"]),
                            "ok": cli(fake_agents["lgtm"])})
-    main(["project", "add", str(repo), "--name", "demo", "--test", "grep -q revised app.txt"])
+    main(["project", "add", str(repo), "--name", "demo", "--test", has_word("revised")])
     cfg, out = _run("add a line", "critique", ["impl", "rev", "ok"])
     assert out.status == "ready" and out.winner == "impl"
     roles = [a["role"] for a in ledger.get_run(out.run_id)["attempts"]]
@@ -51,7 +51,7 @@ def test_max_effort_plans_critique_with_api_reviewer(fo_home, fake_agents):
 def test_fanout_picks_smallest_passing_diff_and_cleans_up(fo_home, fake_agents, repo):
     write_config(fo_home, {"big": cli(fake_agents["bigedit"]), "small": cli(fake_agents["edit"]),
                            "none": cli(fake_agents["noop"])})
-    main(["project", "add", str(repo), "--name", "demo", "--test", "grep -q edited app.txt"])
+    main(["project", "add", str(repo), "--name", "demo", "--test", has_word("edited")])
     cfg, out = _run("add a line", "fanout", ["big", "small", "none"])
     assert out.status == "ready" and out.winner == "small"
     branches = subprocess.run(["git", "-C", str(repo), "branch"], capture_output=True, text=True).stdout
@@ -76,7 +76,7 @@ def test_hard_floor_blocks_protected_paths(fo_home, fake_agents, repo):
 
 def test_auto_merge_small_tested_diff(fo_home, fake_agents, repo):
     write_config(fo_home, {"w": cli(fake_agents["edit"])})
-    main(["project", "add", str(repo), "--name", "demo", "--test", "grep -q edited app.txt", "--auto-merge"])
+    main(["project", "add", str(repo), "--name", "demo", "--test", has_word("edited"), "--auto-merge"])
     cfg, out = _run("add a line", "single", ["w"])
     assert out.status == "merged" and "auto-merged" in out.summary
     assert "edited" in (repo / "app.txt").read_text()
@@ -84,7 +84,7 @@ def test_auto_merge_small_tested_diff(fo_home, fake_agents, repo):
 
 def test_auto_merge_respects_size_limit(fo_home, fake_agents, repo):
     write_config(fo_home, {"w": cli(fake_agents["bigedit"])})
-    main(["project", "add", str(repo), "--name", "demo", "--test", "true", "--auto-merge"])
+    main(["project", "add", str(repo), "--name", "demo", "--test", ALWAYS_PASS, "--auto-merge"])
     projects = config.load_projects()
     projects["demo"].policy["auto_merge"]["max_changed_lines"] = 10
     config.save_projects(projects)
@@ -95,7 +95,7 @@ def test_auto_merge_respects_size_limit(fo_home, fake_agents, repo):
 def test_breaker_disables_auto_merge(fo_home, fake_agents, repo, monkeypatch):
     write_config(fo_home, {"w": cli(fake_agents["edit"]),
                            "rv": {"type": "api", "provider": "local", "model": "x", "enabled": True}})
-    main(["project", "add", str(repo), "--name", "demo", "--test", "true", "--auto-merge", "--reviewer", "rv"])
+    main(["project", "add", str(repo), "--name", "demo", "--test", ALWAYS_PASS, "--auto-merge", "--reviewer", "rv"])
     from fusionopen.adapters import api_model
     from fusionopen.adapters.base import Result
     monkeypatch.setattr(api_model, "complete", lambda cfg, w, p, system=None: Result("rv", True, "REJECT: no"))

@@ -9,7 +9,7 @@ from fusionopen.adapters import run_worker
 from fusionopen.adapters.acp_client import handshake, run_acp
 from fusionopen.cli import main
 
-from .conftest import write_config
+from .conftest import ALWAYS_PASS, has_word, write_config
 
 AGENT = str(Path(__file__).with_name("fake_acp_agent.py"))
 
@@ -118,7 +118,7 @@ def test_cascade_with_acp_worker_end_to_end(fo_home, fake_agents, repo):
         "limited": acp_worker("limit"),
         "acp": acp_worker("edit"),
     }, rules=[{"when": {"kind": "code"}, "pattern": "cascade", "workers": ["limited", "acp"]}])
-    main(["project", "add", str(repo), "--name", "demo", "--test", "grep -q edited app.txt"])
+    main(["project", "add", str(repo), "--name", "demo", "--test", has_word("edited")])
     cfg = config.load()
     plan = orchestrator.make_plan(cfg, "append a line", cfg.projects["demo"], effort="high")
     out = engine.execute(cfg, plan, cfg.projects["demo"], "append a line")

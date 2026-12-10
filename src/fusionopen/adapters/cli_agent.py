@@ -39,6 +39,11 @@ def build_command(worker: Worker, prompt: str, readonly: bool = False) -> list[s
     return cleaned
 
 
+def uses_profile(worker: Worker) -> bool:
+    """True when FusionOpen gives this CLI its own config folder (a FusionOpen profile)."""
+    return bool(presets.PRESETS.get(worker.preset or "", {}).get("profile_env"))
+
+
 def build_env(worker: Worker) -> dict[str, str]:
     env = dict(os.environ)
     p = presets.PRESETS.get(worker.preset or "", {})

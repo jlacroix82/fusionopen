@@ -20,11 +20,18 @@ KINDS = ("ask", "review", "code")
 
 _ASK = re.compile(r"^\s*(what|why|how|where|when|which|who|explain|summari[sz]e|describe|is |are |does |do |can |should )", re.I)
 _REVIEW = re.compile(r"\b(review|audit|critique|look over|check (my|the) (diff|changes|pr))\b", re.I)
+_EDIT_REQUEST = re.compile(
+    r"^\s*(?:can|could|would|will)\s+you\s+(?:please\s+)?"
+    r"(?:implement|fix|refactor|add|update|modify|rename|replace)\b", re.I,
+)
 
 
 def classify(task: str) -> str:
     if _REVIEW.search(task):
         return "review"
+    # Only match a direct request. "Can you explain how to fix this?" stays read-only.
+    if _EDIT_REQUEST.match(task):
+        return "code"
     if _ASK.search(task) or task.rstrip().endswith("?"):
         return "ask"
     return "code"

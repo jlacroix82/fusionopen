@@ -26,9 +26,22 @@ def test_default_config_loads(fo_home):
     ("Review my changes in the parser", "review"),
     ("Fix the flaky login test", "code"),
     ("explain the build", "ask"),
+    ("Can you implement a new inventory system in my game?", "code"),
+    ("Could you please fix the save bug?", "code"),
+    ("Can you explain how to implement inventory?", "ask"),
+    ("Would you review my changes?", "review"),
+    ("Can this be fixed?", "ask"),
 ])
 def test_classify(task, kind):
     assert orchestrator.classify(task) == kind
+
+
+def test_codex_sandbox_modes(fo_home):
+    worker = config.load().workers["codex"]
+    for readonly, mode in [(False, "workspace-write"), (True, "read-only")]:
+        cmd = cli_agent.build_command(worker, "do it", readonly=readonly)
+        assert cmd[:4] == ["codex", "exec", "--sandbox", mode]
+        assert "--full-auto" not in cmd
 
 
 def test_claude_preset_uses_profile_dir_and_never_reads_tokens(fo_home):

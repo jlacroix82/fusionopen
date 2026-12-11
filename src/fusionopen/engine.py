@@ -64,18 +64,25 @@ def _judge_tests(project: Project, workdir: Path) -> tuple[bool | None, str]:
     return proc.returncode == 0, f"`{project.test}` exited {proc.returncode}\n{tail}"
 
 
-def _judge_model(cfg: Config, task: str, diff_text: str) -> tuple[bool, str]:
+def _judge_model(cfg: Config, task: str, diff_text: str) -> tuple[bool | None, str]:
+    """None means a configured judge could not give a verdict. Keep the draft for review."""
     name = cfg.judge.get("worker")
-    if not name or name not in cfg.workers:
+    if not name:
         return True, "no judge model"
+    worker = cfg.workers.get(name)
+    if not worker or not worker.enabled or worker.type != "api":
+        return None, f"judge {name} is not an enabled API worker"
     from .adapters.api_model import complete
     prompt = (f"Task:\n{task}\n\nDiff:\n{diff_text[:60000]}\n\n"
               "Does this diff correctly and completely do the task without unrelated changes? "
               "Answer ACCEPT or REJECT on the first line, then one short paragraph why.")
-    res = complete(cfg, cfg.workers[name], prompt)
+    res = complete(cfg, worker, prompt)
     if not res.ok:
-        return True, f"judge unavailable ({res.output[:200]}); accepted on tests alone"
-    return res.output.strip().upper().startswith("ACCEPT"), res.output.strip()
+        return None, f"judge {name} unavailable"
+    verdict = res.output.strip().partition("\n")[0].strip().upper()
+    if verdict not in ("ACCEPT", "REJECT"):
+        return None, f"judge {name} returned no valid verdict"
+    return verdict == "ACCEPT", res.output.strip()
 
 
 def _run(cfg: Config, rid: str, name: str, prompt: str, workdir: Path | None, role: str,
@@ -97,6 +104,16 @@ def _run(cfg: Config, rid: str, name: str, prompt: str, workdir: Path | None, ro
     return res
 
 
+def _run_edit(cfg: Config, rid: str, name: str, prompt: str, workdir: Path, branch: str,
+              role: str, message: str) -> tuple[Result, bool]:
+    """Measure edits against the tree before the worker started, even if it commits."""
+    before = worktree.head_tree(workdir) if branch else None
+    res = _run(cfg, rid, name, prompt, workdir, role)
+    if not res.ok or not branch:
+        return res, res.ok  # In-place projects have no Git baseline.
+    return res, worktree.commit_all(workdir, f"FusionOpen {rid}: {message}", before=before)
+
+
 def _fail(rid: str, msg: str) -> Outcome:
     ledger.update_run(rid, status="failed", summary=msg, finished=time.time())
     audit.log("run_failed", run_id=rid, why=msg[:500])
@@ -104,13 +121,17 @@ def _fail(rid: str, msg: str) -> Outcome:
 
 
 def _finish(cfg: Config, project: Project, rid: str, task: str, name: str, workdir: Path, branch: str,
-            summary: str, tests_passed: bool | None) -> Outcome:
+            summary: str, tests_passed: bool | None, *, review_error: str | None = None) -> Outcome:
     """Branch is done: apply hard floors, maybe auto-merge, otherwise leave it in the inbox."""
     worktree.remove(project, workdir, branch, delete_branch=False)
     if not branch:  # isolation: none, changes are already in place
+        if review_error:
+            return _fail(rid, f"{review_error}. Inspect the in-place edits in {project.path}.")
         ledger.update_run(rid, status="merged", winner=name, summary=summary, finished=time.time())
         return Outcome(rid, "merged", name, None, summary)
     problems = policy.check_floors(cfg, project, branch)
+    if review_error:
+        problems.insert(0, review_error)
     if problems:
         msg = "BLOCKED by hard floors: " + "; ".join(problems)
         ledger.update_run(rid, status="blocked", winner=name, branch=branch, workdir=str(workdir),
@@ -151,13 +172,12 @@ def _sequential(cfg: Config, plan: Plan, project: Project, task: str, rid: str) 
     feedback, notes = "", []
     for i, name in enumerate(plan.workers):
         workdir, branch = worktree.create(project, rid, f"{i}-{name}")
-        res = _run(cfg, rid, name, PREAMBLE.format(project=project.name, task=task, feedback=feedback),
-                   workdir, "draft")
+        prompt = PREAMBLE.format(project=project.name, task=task, feedback=feedback)
+        res, changed = _run_edit(cfg, rid, name, prompt, workdir, branch, "draft", task[:60])
         if not res.ok:
             notes.append(f"{name}: failed to run ({res.output[:200]})")
             worktree.remove(project, workdir, branch, delete_branch=True)
             continue  # both patterns fall through to the next worker when one can't run
-        changed = worktree.commit_all(workdir, f"FusionOpen {rid}: {task[:60]}") if branch else True
         if not changed:
             notes.append(f"{name}: made no changes")
             feedback = f"A previous worker ({name}) made no changes. Its note:\n{res.output[-1500:]}\n"
@@ -169,6 +189,9 @@ def _sequential(cfg: Config, plan: Plan, project: Project, task: str, rid: str) 
         ok = passed is not False
         if ok and plan.pattern == "cascade" and branch:
             ok, why2 = _judge_model(cfg, task, worktree.diff(project, branch))
+            if ok is None:
+                return _finish(cfg, project, rid, task, name, workdir, branch,
+                               res.output[-2000:], passed, review_error=why2)
             why = f"{why}\n{why2}"
         audit.log("verdict", run_id=rid, worker=name, accepted=ok)
         if ok:
@@ -182,10 +205,9 @@ def _sequential(cfg: Config, plan: Plan, project: Project, task: str, rid: str) 
     return _fail(rid, "no attempt passed:\n" + "\n".join(notes))
 
 
-def _review(cfg: Config, rid: str, name: str, task: str, diff_text: str, workdir: Path) -> tuple[str, str]:
+def _review(cfg: Config, rid: str, name: str, task: str, diff_text: str, workdir: Path) -> Result:
     prompt = REVIEW_PROMPT.format(task=task, diff=diff_text[:60000])
-    res = _run(cfg, rid, name, prompt, workdir, "critique", readonly=True)
-    return name, (res.output.strip() if res.ok else "")
+    return _run(cfg, rid, name, prompt, workdir, "critique", readonly=True)
 
 
 def _critique(cfg: Config, plan: Plan, project: Project, task: str, rid: str) -> Outcome:
@@ -195,26 +217,32 @@ def _critique(cfg: Config, plan: Plan, project: Project, task: str, rid: str) ->
     lead = implementers[0]
     reviewers = [n for n in plan.workers if n != lead]
     if not reviewers:
-        audit.log("note", run_id=rid, msg="critique with no reviewers; running as single")
+        return _fail(rid, "critique needs a reviewer distinct from the implementer")
     workdir, branch = worktree.create(project, rid, f"0-{lead}")
-    res = _run(cfg, rid, lead, PREAMBLE.format(project=project.name, task=task, feedback=""), workdir, "draft")
-    if not res.ok or not (worktree.commit_all(workdir, f"FusionOpen {rid}: draft") if branch else True):
+    prompt = PREAMBLE.format(project=project.name, task=task, feedback="")
+    res, changed = _run_edit(cfg, rid, lead, prompt, workdir, branch, "draft", "draft")
+    if not changed:
         worktree.remove(project, workdir, branch, delete_branch=True)
         return _fail(rid, f"{lead} produced no draft: {res.output[:300]}")
     diff_text = worktree.diff(project, branch) if branch else ""
     with ThreadPoolExecutor(max_workers=max(1, len(reviewers))) as pool:
         reviews = list(pool.map(lambda n: _review(cfg, rid, n, task, diff_text, workdir), reviewers))
-    issues = [(n, r) for n, r in reviews if r and not r.upper().startswith("LGTM")]
     summary = res.output[-2000:]
+    incomplete = [r.worker for r in reviews if not r.ok or not r.output.strip()]
+    if incomplete:
+        return _finish(cfg, project, rid, task, lead, workdir, branch, summary, None,
+                       review_error=f"review failed or empty from {', '.join(incomplete)}. Tests skipped")
+    issues = [(r.worker, r.output.strip()) for r in reviews if r.output.strip().upper() != "LGTM"]
     if issues:
         feedback = "Reviewers looked at your draft (already committed in this folder). Address what is valid:\n\n" + \
                    "\n\n".join(f"## {n}\n{r[:4000]}" for n, r in issues) + "\n"
-        rev = _run(cfg, rid, lead, PREAMBLE.format(project=project.name, task=task, feedback=feedback),
-                   workdir, "revise")
-        if rev.ok and branch:
-            worktree.commit_all(workdir, f"FusionOpen {rid}: revise after critique")
-        summary = (rev.output if rev.ok else res.output)[-2000:] + \
-                  f"\n\nReviews from {', '.join(n for n, _ in issues)} were applied."
+        prompt = PREAMBLE.format(project=project.name, task=task, feedback=feedback)
+        rev, changed = _run_edit(cfg, rid, lead, prompt, workdir, branch, "revise", "revise after critique")
+        if not changed:
+            reason = "revision failed" if not rev.ok else "revision made no changes"
+            return _finish(cfg, project, rid, task, lead, workdir, branch, summary, None,
+                           review_error=f"{lead} {reason} after critique. Tests skipped")
+        summary = rev.output[-2000:] + f"\n\nRevised after feedback from {', '.join(n for n, _ in issues)}."
     else:
         summary += "\n\nAll reviewers: LGTM."
     passed, why = _judge_tests(project, workdir)
@@ -235,28 +263,26 @@ def _fanout(cfg: Config, plan: Plan, project: Project, task: str, rid: str) -> O
 
     def attempt(slot):
         name, workdir, branch = slot
-        res = _run(cfg, rid, name, prompt, workdir, "fanout")
-        if not res.ok or not worktree.commit_all(workdir, f"FusionOpen {rid}: {name}"):
-            return slot, res, None
+        res, changed = _run_edit(cfg, rid, name, prompt, workdir, branch, "fanout", name)
+        if not changed:
+            return None
         passed, _ = _judge_tests(project, workdir)
+        if passed is False:
+            return None
+        # Only a real change can reach this point. None means no tests were configured.
         return slot, res, passed
 
     with ThreadPoolExecutor(max_workers=len(slots)) as pool:
-        results = list(pool.map(attempt, slots))
-    passing = [(s, r, p) for s, r, p in results if p is not None and p is not False]
-    if not passing:  # with no test command, every non-empty attempt counts
-        passing = [(s, r, p) for s, r, p in results if p is None and r.ok]
-    if not passing:
-        for (n, w, b), _, _ in results:
-            worktree.remove(project, w, b, delete_branch=True)
+        passing = [result for result in pool.map(attempt, slots) if result is not None]
+    winner = _pick(cfg, project, task, passing) if passing else None
+    for slot in slots:
+        if winner is None or slot is not winner[0]:
+            worktree.remove(project, slot[1], slot[2], delete_branch=True)
+    if winner is None:
         return _fail(rid, "no fanout attempt produced a passing change")
-    winner = _pick(cfg, project, task, passing)
-    for (s, r, p) in results:
-        if s is not winner[0]:
-            worktree.remove(project, s[1], s[2], delete_branch=True)
     (name, workdir, branch), res, passed = winner
     audit.log("fanout_winner", run_id=rid, worker=name, candidates=[s[0] for s, _, _ in passing])
-    summary = res.output[-2500:] + f"\n\nPicked {name} out of {len(passing)} passing attempt(s) from {', '.join(names)}."
+    summary = res.output[-2500:] + f"\n\nPicked {name} out of {len(passing)} eligible attempt(s) from {', '.join(names)}."
     return _finish(cfg, project, rid, task, name, workdir, branch, summary, passed)
 
 

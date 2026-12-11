@@ -180,11 +180,18 @@ Inside a registered folder `-p` is optional.
 | --- | --- | --- |
 | standard | single | First worker in the plan does it; later ones only take over if it can't run (error or usage limit). |
 | high | cascade | Workers try in order, cheap first. Each attempt is judged by the project's test command and, if `judge.worker` is set, a reviewer model. A rejected attempt's feedback goes to the next worker. |
-| max | critique | The strongest cli worker implements; every other worker in the rule (api models too) reviews the diff in parallel; the implementer revises once with the aggregated feedback. |
-| (explicit) | fanout | Up to `fanout_max` (default 3) cli workers attempt the task in parallel worktrees. Passing attempts are compared by the judge model, or the smallest diff wins. |
+| max | critique | One CLI worker implements and the others review the diff in parallel. The implementer can revise once. Explicit critique needs at least one separate reviewer. |
+| (explicit) | fanout | Up to `fanout_max` (default 3) CLI workers try in parallel worktrees. Only actual changes that pass any configured tests can win. The judge chooses among those changes, or the smallest diff wins. |
 
-Kinds are guessed from the task: questions are **ask** (read-only), "review ..." is **review**
-(read-only), everything else is **code**.
+The rules planner treats direct requests like "Can you implement inventory?" as **code**.
+Questions like "Can you explain how to implement inventory?" remain **ask** (read-only).
+Review requests are **review** (read-only). Use `--dry-run` to check the plan first.
+
+FusionOpen compares the Git tree before and after each editing step, including commits
+the worker made itself. In a Git project, an unavailable or invalid configured cascade
+judge, a failed or empty critique review, or a failed or unchanged requested revision
+leaves the branch **blocked** in `fo inbox`. Inspect the attempts with `fo show <run>`.
+An incomplete critique stops before tests. Only a standalone `LGTM` counts as approval.
 
 ## Safety: floors, auto-merge, inbox, audit
 
@@ -218,8 +225,9 @@ auto_merge:
   breaker: 3
 ```
 
-The agents themselves also run with their own guardrails: Claude Code in `acceptEdits`,
-Codex in `--full-auto` (workspace-write sandbox), always inside a throwaway worktree.
+Claude Code uses `acceptEdits`. Codex uses `--sandbox workspace-write` for edits and
+`--sandbox read-only` for questions and reviews. Git projects use temporary worktrees
+by default. Folders registered without Git are edited in place.
 
 ## Dashboard and scheduled runs
 

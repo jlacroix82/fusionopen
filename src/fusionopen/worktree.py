@@ -36,14 +36,19 @@ def create(project: Project, run_id: str, label: str) -> tuple[Path, str]:
     return wt, branch
 
 
-def commit_all(workdir: Path, message: str) -> bool:
-    """Commit whatever the agent changed. Returns True if there was a change."""
+def head_tree(workdir: Path) -> str:
+    return _git(workdir, "rev-parse", "HEAD^{tree}")
+
+
+def commit_all(workdir: Path, message: str, *, before: str | None = None) -> bool:
+    """Include edits already committed by the agent and ignore commits with no net change."""
+    if before is None:
+        before = head_tree(workdir)
     _git(workdir, "add", "-A")
-    if not _git(workdir, "status", "--porcelain"):
-        return False
-    _git(workdir, "-c", "user.name=FusionOpen", "-c", "user.email=fusionopen@localhost",
-         "commit", "-q", "-m", message)
-    return True
+    if _git(workdir, "status", "--porcelain"):
+        _git(workdir, "-c", "user.name=FusionOpen", "-c", "user.email=fusionopen@localhost",
+             "commit", "-q", "-m", message)
+    return head_tree(workdir) != before
 
 
 def diff(project: Project, branch: str) -> str:

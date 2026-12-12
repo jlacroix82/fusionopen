@@ -26,7 +26,7 @@ PRESETS: dict[str, dict] = {
     },
     "codex": {
         "binary": "codex",
-        "command": ["codex", "exec", "--full-auto", "--skip-git-repo-check", "{prompt}"],
+        "command": ["codex", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "{prompt}"],
         "readonly_command": ["codex", "exec", "--sandbox", "read-only",
                              "--skip-git-repo-check", "{prompt}"],
         "login": ["codex", "login"],

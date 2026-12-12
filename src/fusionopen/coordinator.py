@@ -1,0 +1,282 @@
+"""Durable local dispatch. The transaction owns the claim, not the calling chat."""
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+import time
+import uuid
+from dataclasses import asdict
+
+from . import audit, config, engine, ledger
+from .orchestrator import PATTERNS, Plan, make_plan
+
+STALE = 90
+ACTIVE = ("running", "uncertain", "deciding")
+PUBLIC = """j.id, j.project, j.task, j.priority, j.created, j.objective, j.step, j.state,
+            j.note, j.heartbeat, j.revision, j.plan, r.status, r.branch, r.winner"""
+
+
+def fingerprint(cfg, project, workers):
+    """Keep passwords, environment values and command lines out of the queue."""
+    allowed = cfg.enabled_workers(project)
+    if not workers or any(n not in allowed for n in workers):
+        raise ValueError("worker missing, disabled or outside project permissions")
+    providers = {allowed[n].provider for n in workers if allowed[n].provider}
+    record = [asdict(project) if project else None, [asdict(allowed[n]) for n in workers],
+              {k: cfg.providers.get(k) for k in providers}, cfg.judge, cfg.raw.get("safety"),
+              cfg.raw.get("auto_merge")]
+    return hashlib.sha256(json.dumps(record, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _public(row):
+    j = dict(row)
+    j["plan"] = json.loads(j["plan"])
+    if j["state"] == "running" and j["heartbeat"] < time.time() - STALE:
+        j["state"] = "uncertain"
+    return j
+
+
+def get(job_id):
+    with ledger.db() as con:
+        row = con.execute(f"select {PUBLIC} from jobs j left join runs r on r.id=j.id where j.id=?",
+                          (job_id,)).fetchone()
+        if not row:
+            raise ValueError("unknown job")
+        return _public(row)
+
+
+def snapshot():
+    with ledger.db() as con:
+        rows = con.execute(f"""select {PUBLIC} from jobs j left join runs r on r.id=j.id
+            where j.state not in ('done','retired','cancelled') or r.status in ('ready','blocked') or j.id in
+            (select id from jobs order by created desc limit 30)
+            order by j.state in ('done','retired','cancelled'), j.priority desc, j.created desc""")
+        jobs = [_public(r) for r in rows]
+        return {"jobs": jobs, "paused": _paused(con)}
+
+
+def _paused(con):
+    return bool(con.execute("select 1 from kv where k='dispatch_paused' and v='1'").fetchone())
+
+
+def pause(hold: bool):
+    if type(hold) is not bool:
+        raise ValueError("paused must be a boolean")
+    ledger.kv_set("dispatch_paused", "1" if hold else "0")
+    audit.log("dispatch_paused" if hold else "dispatch_resumed")
+
+
+def enqueue(con, project, plan, task, scope, *, key=None, priority=0, objective=None, step=None,
+            base=None, parent=None, schedule=None):
+    rid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:12]
+    con.execute("""insert into jobs
+        (id,request_key,project,workspace,task,plan,scope,priority,objective,step,base,parent,
+         schedule,state,created) values(?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?)""",
+        (rid, key, project.name if project else None, str(project.path.resolve()) if project else None,
+         task, json.dumps(asdict(plan)), scope, priority, objective, step, base, parent, schedule, time.time()))
+    return rid
+
+
+def _existing(con, key, request_hash):
+    if not key:
+        return None
+    row = con.execute("select id,request_hash from jobs where request_key=?", (key,)).fetchone()
+    if row and row["request_hash"] != request_hash:
+        raise ValueError("request key already used for a different job")
+    return row["id"] if row else None
+
+
+def request(cfg, task, project=None, *, workers=None, effort=None, pattern=None, orchestrator=None,
+            key=None, priority=0):
+    """Look up the caller's intent before re-planning. A retry can outlive a worker or a model."""
+    payload = [task, project, workers, effort, pattern, orchestrator, priority]
+    digest = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+    if key is not None and (not isinstance(key, str) or not key.strip() or len(key) > 200):
+        raise ValueError("invalid request key")
+    if key:
+        with ledger.db() as con:
+            if rid := _existing(con, key, digest):
+                return rid
+    if project and project not in cfg.projects:
+        raise ValueError(f"unknown project {project}")
+    proj = cfg.projects.get(project)
+    plan = make_plan(cfg, task, proj, effort=effort, pattern=pattern, workers=workers, orchestrator=orchestrator)
+    return submit(cfg, plan, proj, task, key=key, priority=priority, request_hash=digest)
+
+
+def submit(cfg, plan, project, task, *, key=None, priority=0, occurrence=None, request_hash=None):
+    """Submit once. Key reuse with a different payload is an error."""
+    if not task.strip() or type(priority) is not int or not -10 <= priority <= 10 or plan.pattern not in PATTERNS:
+        raise ValueError("invalid task, priority (-10..10) or pattern")
+    if plan.kind == "code" and not project:
+        raise ValueError("code tasks need a project")
+    if key is not None and (not isinstance(key, str) or not key.strip() or len(key) > 200):
+        raise ValueError("invalid request key")
+    scope = fingerprint(cfg, project, plan.workers)
+    with ledger.db(write=True) as con:
+        if key and not request_hash:
+            payload = [task, project.name if project else None, asdict(plan), priority]
+            request_hash = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+        if rid := _existing(con, key, request_hash):
+            return rid
+        if occurrence:
+            if not con.execute("insert or ignore into occurrences(schedule,minute) values (?,?)",
+                               occurrence).rowcount:
+                return None
+            if con.execute("""select 1 from jobs where schedule=? and state in
+                              ('queued','running','uncertain','deciding')""", (occurrence[0],)).fetchone():
+                return None
+        rid = enqueue(con, project, plan, task, scope, key=key, priority=priority,
+                      schedule=occurrence[0] if occurrence else None)
+        if key:
+            con.execute("update jobs set request_hash=? where id=?", (request_hash, rid))
+        if occurrence:
+            con.execute("update occurrences set job=? where schedule=? and minute=?", (rid, *occurrence))
+    audit.log("queued", run_id=rid, priority=priority)
+    return rid
+
+
+def _expire(con):
+    con.execute("update jobs set state='uncertain' where state='running' and heartbeat<?",
+                (time.time() - STALE,))
+
+
+def claim(job_id=None):
+    """Serialize across processes. An overdue heartbeat still holds every reservation."""
+    with ledger.db(write=True) as con:
+        _expire(con)
+        if _paused(con):
+            return None
+        busy, paths = set(), set()
+        for r in con.execute("select workspace,plan from jobs where state in (?,?,?)", ACTIVE):
+            busy.update(json.loads(r["plan"])["workers"])
+            if r["workspace"]:
+                paths.add(r["workspace"])
+        busy.update(r[0] for r in con.execute("select worker from cooldowns where until>?", (time.time(),)))
+        rows = con.execute("""select j.* from jobs j left join objectives o on o.id=j.objective
+            where j.state='queued' and (? is null or j.id=?)
+            and (j.objective is null or (o.paused=0 and o.state in ('active','planning')))
+            order by j.priority desc, j.created""", (job_id, job_id))
+        for row in rows:
+            plan = Plan(**json.loads(row["plan"]))
+            if row["workspace"] in paths or busy.intersection(plan.workers):
+                continue
+            token, now = uuid.uuid4().hex, time.time()
+            con.execute("update jobs set state='running',owner=?,heartbeat=? where id=?",
+                        (token, now, row["id"]))
+            con.execute("""insert into runs
+                (id,project,task,effort,pattern,orchestrator,status,created)
+                values(?,?,?,?,?,?,'running',?)""", (row["id"], row["project"] or "-", row["task"],
+                                                    plan.effort, plan.pattern, plan.orchestrator, now))
+            return dict(row) | {"owner": token, "plan": plan}
+    return None
+
+
+def _pulse(job, stop):
+    while not stop.wait(STALE / 4):
+        with ledger.db(write=True) as con:
+            if not con.execute("""update jobs set heartbeat=?, state='running'
+                    where id=? and owner=? and state in ('running','uncertain')""",
+                    (time.time(), job["id"], job["owner"])).rowcount:
+                return
+
+
+def retire(job_id):
+    """Operator has confirmed the original process stopped. Do not automatically replay it."""
+    with ledger.db(write=True) as con:
+        _expire(con)
+        job = con.execute("select * from jobs where id=?", (job_id,)).fetchone()
+        interrupted_decision = job and job["state"] == "deciding" and job["heartbeat"] < time.time() - STALE
+        if not job or (job["state"] != "uncertain" and not interrupted_decision):
+            raise ValueError("only an uncertain assignment can be retired")
+        con.execute("update jobs set state='retired',owner=null,note='Stopped by operator' where id=?", (job_id,))
+        con.execute("update runs set status='interrupted',finished=? where id=?", (time.time(), job_id))
+        _hold(con, job)
+    audit.log("assignment_retired", run_id=job_id)
+
+
+def _hold(con, job):
+    state = "complete" if job["step"] is None else "attention"
+    con.execute("update objectives set state=? where id=?", (state, job["objective"]))
+
+
+def cancel(job_id):
+    with ledger.db(write=True) as con:
+        row = con.execute("select * from jobs where id=? and state='queued'", (job_id,)).fetchone()
+        if not row:
+            raise ValueError("only queued work can be cancelled")
+        con.execute("update jobs set state='cancelled' where id=?", (job_id,))
+        _hold(con, row)
+    audit.log("cancelled", run_id=job_id)
+
+
+def perform(job):
+    from . import objectives
+    rid, plan = job["id"], job["plan"]
+    with ledger.db() as con:
+        if not con.execute("select 1 from jobs where id=? and state='running' and owner=?",
+                           (rid, job["owner"])).fetchone():
+            raise RuntimeError("assignment no longer active")
+    stop = threading.Event()
+    pulse = threading.Thread(target=_pulse, args=(job, stop), daemon=True)
+    pulse.start()
+    try:
+        try:
+            cfg = config.load()
+            project = cfg.projects[job["project"]] if job["project"] else None
+            if fingerprint(cfg, project, plan.workers) != job["scope"]:
+                raise ValueError("configuration changed since submission, review the route and resubmit")
+            if plan.pattern == "proposal":
+                return objectives.suggest(cfg, job)
+            if job["objective"]:
+                return objectives.execute(cfg, project, job)
+            outcome = engine.execute(cfg, plan, project, job["task"], rid=rid)
+        except Exception as exc:
+            outcome = engine._fail(rid, f"{type(exc).__name__}: {exc}")
+        with ledger.db(write=True) as con:
+            if con.execute("""update jobs set state='done',owner=null,note=?
+                            where id=? and owner=?""", (outcome.summary[:300], rid, job["owner"])).rowcount:
+                if job["objective"]:
+                    _hold(con, job)
+        return outcome
+    finally:
+        stop.set()
+        pulse.join()
+
+
+def run_now(cfg, plan, project, task):
+    rid = submit(cfg, plan, project, task)
+    job = claim(rid)
+    if job:
+        return perform(job)
+    # Another local runner may already own this exact ID.
+    while (row := get(rid))["state"] == "running":
+        time.sleep(.25)
+    if row["state"] == "done":
+        run = ledger.get_run(rid)
+        return engine.Outcome(rid, run["status"], run["winner"], run["branch"], run["summary"])
+    return engine.Outcome(rid, row["state"], None, None, f"Use fo queue to inspect {rid}. "
+                          "Pending work needs fo coordinator or fo serve.")
+
+
+class Runner(threading.Thread):
+    """One poller per service. Concurrent services coordinate via the same database."""
+
+    def __init__(self, slots=2):
+        super().__init__(daemon=True)
+        self.slots = slots
+        self.stop_event = threading.Event()
+
+    def run(self):
+        active = []
+        while not self.stop_event.is_set():
+            active = [t for t in active if t.is_alive()]
+            try:
+                while len(active) < self.slots and (job := claim()):
+                    t = threading.Thread(target=perform, args=(job,), daemon=True)
+                    t.start()
+                    active.append(t)
+            except Exception as exc:
+                audit.log("dispatch_error", error=str(exc))
+            self.stop_event.wait(1)

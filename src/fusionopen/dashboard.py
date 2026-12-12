@@ -8,14 +8,12 @@ from __future__ import annotations
 
 import json
 import secrets
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import urlparse
 
-from . import audit, config, engine, ledger, schedule, worktree
+from . import audit, config, coordinator, engine, inventory, ledger, objectives, schedule, worktree
 from .adapters import cli_agent
-from .orchestrator import make_plan
 
 TOKEN = secrets.token_urlsafe(24)
 
@@ -33,7 +31,11 @@ def state() -> dict:
     return {
         "orchestrator": cfg.orchestrator,
         "workers": workers,
-        "projects": [{"name": p.name, "path": str(p.path), "test": p.test} for p in cfg.projects.values()],
+        "projects": [{"name": p.name, "path": str(p.path), "test": p.test, "isolation": p.isolation,
+                      "workers": list(cfg.enabled_workers(p))} for p in cfg.projects.values()],
+        "queue": coordinator.snapshot(),
+        "objectives": objectives.listing(),
+        "resources": inventory.listing(),
         "inbox": ledger.inbox(),
         "runs": ledger.list_runs(30),
         "cooldowns": ledger.cooldowns(),
@@ -43,15 +45,11 @@ def state() -> dict:
 
 
 def _start_task(body: dict) -> dict:
-    cfg = config.load()
-    proj = cfg.projects.get(body.get("project") or "")
-    workers = [w for w in (body.get("workers") or "").split(",") if w] or None
-    plan = make_plan(cfg, body["task"], proj, effort=body.get("effort") or None,
-                     pattern=body.get("pattern") or None, workers=workers)
-    if plan.kind == "code" and proj is None:
-        raise ValueError("code tasks need a project")
-    threading.Thread(target=engine.execute, args=(cfg, plan, proj, body["task"]), daemon=True).start()
-    return {"started": True, "plan": plan.__dict__}
+    workers = [w.strip() for w in (body.get("workers") or "").split(",") if w.strip()] or None
+    rid = coordinator.request(config.load(), body["task"], body.get("project") or None,
+                              workers=workers, effort=body.get("effort") or None,
+                              pattern=body.get("pattern") or None, key=body.get("key"))
+    return {"started": True, "id": rid, "plan": coordinator.get(rid)["plan"]}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -72,8 +70,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/":
                 html = resources.files("fusionopen").joinpath("dashboard.html").read_text(encoding="utf-8")
                 return self._send(200, html.replace("__TOKEN__", TOKEN).encode(), "text/html; charset=utf-8")
+            if path in ("/dashboard.css", "/dashboard.js"):
+                data = resources.files("fusionopen").joinpath(path[1:]).read_bytes()
+                return self._send(200, data, "text/css" if path.endswith("css") else "text/javascript")
             if path == "/api/state":
                 return self._send(200, state())
+            if path.startswith("/api/handoff/"):
+                return self._send(200, objectives.handoff(path.rsplit("/", 1)[1]))
             if path.startswith("/api/run/"):
                 return self._send(200, ledger.get_run(path.rsplit("/", 1)[1]) or {})
             if path.startswith("/api/diff/"):
@@ -90,10 +93,35 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("x-fusionopen-token") != TOKEN:
             return self._send(403, {"error": "bad token"})
         path = urlparse(self.path).path
-        n = int(self.headers.get("content-length") or 0)
-        body = json.loads(self.rfile.read(n) or b"{}")
         try:
+            n = int(self.headers.get("content-length") or 0)
+            if not 0 <= n <= 1_000_000:
+                raise ValueError("invalid request length")
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("expected an object")
             cfg = config.load()
+            if path == "/api/objective":
+                return self._send(200, {"id": objectives.create(**body)})
+            if path == "/api/objective/start":
+                return self._send(200, {"id": objectives.start(body["id"])})
+            if path == "/api/objective/pause":
+                objectives.pause(body["id"], body["paused"])
+                return self._send(200, {"ok": True})
+            if path == "/api/objective/proposal":
+                objectives.decide_proposal(body["id"], body["task"], body["approve"])
+                return self._send(200, {"ok": True})
+            if path == "/api/queue/pause":
+                coordinator.pause(body["paused"])
+                return self._send(200, {"ok": True})
+            if path == "/api/queue/cancel":
+                coordinator.cancel(body["id"])
+                return self._send(200, {"ok": True})
+            if path == "/api/resource":
+                return self._send(200, {"id": inventory.save(**body)})
+            if path == "/api/resource/remove":
+                inventory.remove(body["id"])
+                return self._send(200, {"ok": True})
             if path == "/api/accept":
                 return self._send(200, {"out": engine.accept(cfg, body["run_id"], force=bool(body.get("force")))})
             if path == "/api/discard":
@@ -107,18 +135,29 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/schedule/remove":
                 return self._send(200, {"removed": schedule.remove(body["id"])})
             return self._send(404, {"error": "not found"})
-        except (RuntimeError, ValueError, KeyError) as e:
+        except (RuntimeError, ValueError, KeyError, TypeError, AttributeError) as e:
             return self._send(400, {"error": str(e)})
 
 
+class DashboardServer(ThreadingHTTPServer):
+    def serve_forever(self, poll_interval=0.5):
+        runner = coordinator.Runner()
+        runner.start()
+        try:
+            super().serve_forever(poll_interval)
+        finally:
+            runner.stop_event.set()
+            runner.join()
+
+
 def make_server(port: int = 8765) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return DashboardServer(("127.0.0.1", port), Handler)
 
 
 def serve(port: int = 8765, with_scheduler: bool = True) -> None:
     sched = None
     if with_scheduler:
-        sched = schedule.Scheduler()
+        sched = schedule.Scheduler(standalone=False)
         sched.start()
     srv = make_server(port)
     print(f"FusionOpen dashboard on http://127.0.0.1:{port}" + (" (scheduler running)" if sched else ""))

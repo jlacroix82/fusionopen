@@ -12,8 +12,10 @@ if needed, and leaves a branch for you to review.
   Use them for answers, planning and judging, or as file-editing agents through OpenCode.
 - **Pick your orchestrator.** Rules, a planner model, or let Claude Code / Codex / Hermes
   lead by calling FusionOpen over MCP.
-- **Your folders, your merge.** You register the folders it may work in. Every code
-  attempt happens on a `fo/...` branch in a separate worktree; nothing lands until `fo accept`.
+- **Persistent objectives.** Queue approved milestones, test each checkpoint and
+  inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Your folders, your merge.** Objectives require Git worktrees and an explicit
+  merge. One-off tasks honor your project's isolation and auto-merge settings.
 
 ## Install
 
@@ -47,8 +49,8 @@ The executable has the dashboard built in. MCP support needs the pip install wit
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.1.0-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.1.0-py3-none-any.whl    # Windows
+pip install fusionopen-0.2.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.2.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,
@@ -231,6 +233,11 @@ by default. Folders registered without Git are edited in place.
 
 ## Dashboard and scheduled runs
 
+Open **Objectives** to plan a supervised task or a batch of changes. **Queue**
+shows saved assignments and the review inbox. **Network** combines configured
+workers with a user-maintained inventory. See the [walkthrough](COORDINATOR.md)
+for rescue workers, handoffs, interruption recovery and offline model comparisons.
+
 ```bash
 fo serve                       # http://127.0.0.1:8765 : workers, inbox with diffs, runs, schedules, audit
 fo schedule add "0 2 * * *" "Update dependencies and fix what breaks" -p my-app -e high
@@ -278,8 +285,13 @@ mcp_servers:
     args: [mcp]
 ```
 
-Tools: `list_projects`, `list_workers`, `plan_task`, `run_task`, `run_status`, `run_diff`,
-`inbox`, `recent_runs`. There is no merge tool on purpose: accepting work stays your step.
+For durable work, keep `fo coordinator` or `fo serve` running on the same host.
+Use `submit_task` with a stable request key and poll `task_status`. For multi-step work
+use `draft_objective`. A lead can read `list_objectives` and `objective_handoff`
+and suggest one `propose_milestone` after
+the last merge. The owner approves new scope and merges in the dashboard or CLI.
+The original `list_projects`, `list_workers`, `plan_task`, `run_task`, `run_status`,
+`run_diff`, `inbox` and `recent_runs` tools remain available.
 
 ## Local Models
 
@@ -348,7 +360,7 @@ the remote providers your enabled workers use (that spends a few tokens).
 ~/.fusionopen/
   config.yaml        workers, providers, orchestrator, rules, judge
   projects.yaml      the folders you registered
-  ledger.sqlite      runs, attempts, verdicts, cooldowns, breaker state
+  ledger.sqlite      objectives, jobs, claims, checks, inventory, runs, attempts, cooldowns
   audit.jsonl        append-only audit trail
   schedules.yaml     recurring tasks
   profiles/<cli>/    each CLI's own sign-in, kept by that CLI
@@ -359,7 +371,8 @@ the remote providers your enabled workers use (that spends a few tokens).
 
 Done: CLI and API adapters, rules and model orchestrators, Single / Cascade / Critique /
 Fan-out, worktrees, ledger, hard floors, auto-merge with reviewer circuit breaker, inbox,
-audit log, MCP server, web dashboard, scheduled runs, ACP transport.
+audit log, MCP server, web dashboard, scheduled runs, ACP transport, local coordinator,
+tested objective batches, rescue and review, and offline model comparison.
 
 CLI flags verified: Claude Code (`-p`, `--output-format`, `--permission-mode`, `auth login`).
 Codex, Antigravity, Gemini, Copilot and OpenCode presets follow their documented headless

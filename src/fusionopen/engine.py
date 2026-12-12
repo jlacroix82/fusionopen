@@ -306,8 +306,8 @@ def _pick(cfg: Config, project: Project, task: str, passing):
 
 # ---------- entry points ----------
 
-def execute(cfg: Config, plan: Plan, project: Project | None, task: str) -> Outcome:
-    rid = ledger.new_run(project.name if project else "-", task, plan.effort, plan.pattern, plan.orchestrator)
+def execute(cfg: Config, plan: Plan, project: Project | None, task: str, *, rid: str | None = None) -> Outcome:
+    rid = rid or ledger.new_run(project.name if project else "-", task, plan.effort, plan.pattern, plan.orchestrator)
     audit.log("run_started", run_id=rid, project=project.name if project else None, task=task[:500],
               pattern=plan.pattern, workers=plan.workers, orchestrator=plan.orchestrator)
     try:
@@ -324,12 +324,16 @@ def execute(cfg: Config, plan: Plan, project: Project | None, task: str) -> Outc
 
 
 def accept(cfg: Config, rid: str, force: bool = False) -> str:
+    from . import objectives
     run = ledger.get_run(rid)
     if not run or run["status"] not in ("ready", "blocked") or not run["branch"]:
         raise RuntimeError(f"run {rid} has no branch waiting for review")
     if run["status"] == "blocked" and not force:
         raise RuntimeError(f"run {rid} is blocked by a hard floor; review it with `fo diff {rid}` "
                            f"and use `fo accept {rid} --force` if you are sure")
+    decision = objectives.decide(cfg, run, merge=True)
+    if decision is not None:
+        return decision
     project = cfg.projects[run["project"]]
     out = worktree.merge(project, run["branch"])
     ledger.update_run(rid, status="merged")
@@ -338,9 +342,12 @@ def accept(cfg: Config, rid: str, force: bool = False) -> str:
 
 
 def discard(cfg: Config, rid: str) -> None:
+    from . import objectives
     run = ledger.get_run(rid)
     if not run:
         raise RuntimeError(f"no run {rid}")
+    if objectives.decide(cfg, run, merge=False) is not None:
+        return
     if run["branch"]:
         project = cfg.projects[run["project"]]
         worktree.remove(project, Path(run["workdir"] or "/nonexistent"), run["branch"], delete_branch=True)

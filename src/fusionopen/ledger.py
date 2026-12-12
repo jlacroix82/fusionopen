@@ -22,16 +22,48 @@ create table if not exists attempts (
 );
 create table if not exists cooldowns (worker text primary key, until real, reason text);
 create table if not exists kv (k text primary key, v text);
+create table if not exists objectives (
+  id text primary key, request_key text unique, goal text not null, criteria text not null,
+  project text not null, steps text not null, cursor integer default 0,
+  mode text not null, budget integer not null, priority integer not null,
+  lead text not null, partner text, reviewer text, planner text, scope text not null,
+  state text not null, paused integer default 0, proposal text, created real not null
+);
+create table if not exists jobs (
+  id text primary key, request_key text unique, request_hash text, project text, workspace text,
+  task text not null, plan text not null, scope text not null, priority integer not null,
+  objective text references objectives(id), step integer, base text, parent text,
+  schedule text, state text not null, owner text, heartbeat real, created real not null,
+  revision text, note text
+);
+create index if not exists job_dispatch on jobs(state, priority desc, created);
+create index if not exists job_progress on jobs(objective, step);
+create index if not exists job_recent on jobs(created desc);
+create table if not exists checks (
+  id integer primary key, run_id text not null, worker text not null, revision text not null,
+  passed integer not null, detail text not null, created real not null
+);
+create table if not exists resources (
+  id text primary key, name text not null collate nocase unique,
+  roles text not null, parent text, notes text not null
+);
+create index if not exists check_run on checks(run_id, id);
+create table if not exists occurrences (
+  schedule text not null, minute text not null, job text,
+  primary key (schedule, minute)
+);
 """
 
 
 @contextmanager
-def db():
+def db(*, write: bool = False):
     home().mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(home() / "ledger.sqlite", timeout=30)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
     try:
+        if write:
+            con.execute("begin immediate")
         yield con
         con.commit()
     finally:
@@ -52,7 +84,8 @@ def update_run(rid: str, **fields) -> None:
         return
     cols = ", ".join(f"{k} = ?" for k in fields)
     with db() as con:
-        con.execute(f"update runs set {cols} where id = ?", (*fields.values(), rid))
+        con.execute(f"update runs set {cols} where id = ? and not exists "
+                    "(select 1 from jobs where id = ? and state = 'retired')", (*fields.values(), rid, rid))
 
 
 def add_attempt(rid: str, worker: str, role: str, ok: bool, rate_limited: bool,
@@ -69,6 +102,8 @@ def get_run(rid: str) -> dict | None:
         if not r:
             return None
         out = dict(r)
+        out["checks"] = [dict(c) for c in con.execute(
+            "select worker, revision, passed, detail from checks where run_id = ? order by id", (rid,))]
         out["attempts"] = [dict(a) for a in con.execute(
             "select worker, role, ok, rate_limited, verdict, substr(output, -2000) as output"
             " from attempts where run_id = ? order by id", (rid,))]
@@ -121,4 +156,5 @@ def inbox() -> list[dict]:
     with db() as con:
         return [dict(r) for r in con.execute(
             "select id, project, status, pattern, winner, branch, substr(task,1,80) as task, summary"
-            " from runs where status in ('ready','blocked') order by created desc")]
+            " from runs where status in ('ready','blocked') and not exists "
+            "(select 1 from jobs where jobs.id=runs.id and state!='done') order by created desc")]

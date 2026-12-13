@@ -338,6 +338,8 @@ def main(argv=None):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
     p = argparse.ArgumentParser(prog="fo", description="FusionOpen: one harness for all your agents and models")
+    from . import __version__
+    p.add_argument("--version", action="version", version=f"FusionOpen {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("init", help="create ~/.fusionopen with a starter config")
@@ -472,10 +474,12 @@ def main(argv=None):
     s.add_argument("--transport", default="stdio", choices=["stdio", "streamable-http"])
     s.set_defaults(fn=cmd_mcp)
 
+    from . import runner
+    runner.commands(sub)
     a = p.parse_args(argv)
     try:
         a.fn(a)
-    except (RuntimeError, ValueError) as e:
+    except (RuntimeError, ValueError, OSError) as e:
         sys.exit(f"error: {e}")
 
 

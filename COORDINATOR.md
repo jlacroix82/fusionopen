@@ -1,4 +1,4 @@
-# FusionOpen 0.2 · Coordinator guide
+# FusionOpen 0.3 · Coordinator guide
 
 ## First run
 
@@ -13,7 +13,7 @@ Install the wheel with Python 3.11 or later in a dedicated environment. For a
 source checkout use `python -m pip install -e ".[mcp]"`. The MCP extra is optional.
 
 ```sh
-python -m pip install "fusionopen-0.2.0-py3-none-any.whl[mcp]"
+python -m pip install "fusionopen-0.3.0-py3-none-any.whl[mcp]"
 fo init
 fo doctor --no-probe
 fo project add ./game --name game --test "python -m pytest -q"
@@ -38,9 +38,9 @@ Keep a playtest in the acceptance criteria and inspect it before merging.
 
 Use **Network** before or after setup to map devices and group pool members.
 Execution, inference, storage, control, review and account labels describe what
-people intend to share. These entries grant no access. Only configured workers are
-eligible to run. Remote pairing, discovery, automatic provisioning, GPU reservations
-and sidekick delivery are outside this release. A configured CLI still needs a
+people intend to share. These entries grant no access. Use [Pair a device](TEAMS.md)
+to enable reviewed remote handoffs. Local objectives still use configured workers.
+Discovery, automatic provisioning and GPU reservations remain manual. A configured CLI still needs a
 working sign-in. Local workers may call remote providers. Keep credentials out
 of map notes, prompts and test output.
 

@@ -14,6 +14,9 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Distributed teams in 0.3.** Pair devices, request work by capability, answer
+  blocking questions and share selected project knowledge from one inbox.
+  [Test a connection without running a model](TEAMS.md).
 - **Your folders, your merge.** Objectives require Git worktrees and an explicit
   merge. One-off tasks honor your project's isolation and auto-merge settings.
 
@@ -49,8 +52,8 @@ The executable has the dashboard built in. MCP support needs the pip install wit
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.2.0-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.2.0-py3-none-any.whl    # Windows
+pip install fusionopen-0.3.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.3.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,
@@ -235,7 +238,7 @@ by default. Folders registered without Git are edited in place.
 
 Open **Objectives** to plan a supervised task or a batch of changes. **Queue**
 shows saved assignments and the review inbox. **Network** combines configured
-workers with a user-maintained inventory. See the [walkthrough](COORDINATOR.md)
+workers, approved devices and a user-maintained inventory. See the [walkthrough](COORDINATOR.md)
 for rescue workers, handoffs, interruption recovery and offline model comparisons.
 
 ```bash
@@ -360,7 +363,9 @@ the remote providers your enabled workers use (that spends a few tokens).
 ~/.fusionopen/
   config.yaml        workers, providers, orchestrator, rules, judge
   projects.yaml      the folders you registered
-  ledger.sqlite      objectives, jobs, claims, checks, inventory, runs, attempts, cooldowns
+  ledger.sqlite      jobs, checks, objectives, inventory, pairings, handoffs, memory, events
+  devices/           private outbound credentials on each paired device
+  runner.yaml        optional local commands keyed by project and capability
   audit.jsonl        append-only audit trail
   schedules.yaml     recurring tasks
   profiles/<cli>/    each CLI's own sign-in, kept by that CLI
@@ -372,7 +377,8 @@ the remote providers your enabled workers use (that spends a few tokens).
 Done: CLI and API adapters, rules and model orchestrators, Single / Cascade / Critique /
 Fan-out, worktrees, ledger, hard floors, auto-merge with reviewer circuit breaker, inbox,
 audit log, MCP server, web dashboard, scheduled runs, ACP transport, local coordinator,
-tested objective batches, rescue and review, and offline model comparison.
+tested objective batches, rescue and review, offline model comparison, paired workers,
+project memory and reviewed handoffs.
 
 CLI flags verified: Claude Code (`-p`, `--output-format`, `--permission-mode`, `auth login`).
 Codex, Antigravity, Gemini, Copilot and OpenCode presets follow their documented headless

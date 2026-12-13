@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import urlparse
 
-from . import audit, config, coordinator, engine, inventory, ledger, objectives, schedule, worktree
+from . import audit, config, coordinator, engine, inventory, ledger, objectives, schedule, team, worktree
 from .adapters import cli_agent
 
 TOKEN = secrets.token_urlsafe(24)
@@ -34,6 +34,8 @@ def state() -> dict:
         "projects": [{"name": p.name, "path": str(p.path), "test": p.test, "isolation": p.isolation,
                       "workers": list(cfg.enabled_workers(p))} for p in cfg.projects.values()],
         "queue": coordinator.snapshot(),
+        "team": team.snapshot(),
+        "endpoint": json.loads(ledger.kv_get("worker_endpoint") or "null"),
         "objectives": objectives.listing(),
         "resources": inventory.listing(),
         "inbox": ledger.inbox(),
@@ -53,6 +55,14 @@ def _start_task(body: dict) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if self.headers.get("Host", "").split(":")[0].lower() not in ("localhost", "127.0.0.1"):
+            self.send_error(403)
+            return False
+        return True
+
     def _send(self, code: int, payload, ctype="application/json"):
         data = payload if isinstance(payload, bytes) else json.dumps(payload, default=str).encode()
         self.send_response(code)
@@ -75,6 +85,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, data, "text/css" if path.endswith("css") else "text/javascript")
             if path == "/api/state":
                 return self._send(200, state())
+            if path.startswith("/api/team/request/"):
+                return self._send(200, team.read(path.rsplit("/", 1)[1]))
             if path.startswith("/api/handoff/"):
                 return self._send(200, objectives.handoff(path.rsplit("/", 1)[1]))
             if path.startswith("/api/run/"):
@@ -101,6 +113,17 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError("expected an object")
             cfg = config.load()
+            if path == "/api/team/draft":
+                return self._send(200, {"id": team.draft(**body)})
+            if path == "/api/team/brief":
+                return self._send(200, team.brief(**body))
+            if path == "/api/team/remember":
+                return self._send(200, {"id": team.remember(**body)})
+            if path in ("/api/team/decide", "/api/team/approve", "/api/team/revoke", "/api/team/note"):
+                fn = {"/api/team/decide": team.decide, "/api/team/approve": team.approve,
+                      "/api/team/revoke": team.revoke, "/api/team/note": team.decide_note}[path]
+                fn(**body)
+                return self._send(200, {"ok": True})
             if path == "/api/objective":
                 return self._send(200, {"id": objectives.create(**body)})
             if path == "/api/objective/start":

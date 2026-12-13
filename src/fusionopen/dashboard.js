@@ -208,7 +208,10 @@ function map(full) {
   const list = query ? data.resources.filter(r=>matches([r.name,r.notes,...r.roles.map(k=>roles[k])].join(" "))) : (children.get("")||[]);
   let html = node("db","Coordinator · This computer","Local queue · "+(data.orchestrator.model || data.orchestrator.kind || "rules"),
                   data.queue.paused?"Paused":"Online",data.queue.paused?"warn":"ok");
-  const content = workers+projects;
+  const devices = data.team.devices.filter(d=>d.state==="approved" && matches([d.name,d.project,...d.capabilities].join(" "))).map(d=>
+    node("pc",d.name,[d.project,...d.capabilities,d.verified?"Probe verified":"Awaiting probe"].join(" · "),
+         !d.online?"Offline":d.active?"Working":"Online",!d.online?"":d.active?"live":"ok")).join("");
+  const content = workers+projects+(devices?'<h3>Paired devices</h3>'+devices:"");
   html += '<div class="tree">'+(full || data.workers.length+data.projects.length<=7 ? content :
     '<details data-group="configured"><summary>Configured workers and projects</summary>'+content+'</details>')+'</div>';
   if (list.length) html += '<h3>Mapped resources</h3>'+list.map(resource).join("");
@@ -346,7 +349,7 @@ async function refresh() {
     $("#service").className = "pill "+(data.queue.paused?"warn":"ok");
     syncOptions();
     if (!initialized) { wizard(!data.objectives.length); initialized = true; }
-    goals(); tables();
+    goals(); tables(); teamView();
     render("#map",map(false)); render("#fullmap",map(true));
   } catch (error) {
     $("#service").textContent = "Disconnected";
@@ -354,6 +357,197 @@ async function refresh() {
     flash(error.message);
   }
 }
+
+const hf = $("#handoff-form").elements;
+const paired = () => data.team.devices.filter(d=>d.state==="approved");
+const deviceLabel = id => {
+  const d = paired().find(d=>d.id===id);
+  return d ? d.name+" · "+id.slice(-6) : id ? "Unavailable · "+id : "Any approved match";
+};
+function firstProject(select) {
+  options(select,data.projects.map(p=>[p.name,p.name]),"Select project");
+  if (!select.value && data.projects.length===1) select.value=data.projects[0].name;
+}
+function pairPrompt() {
+  const project = $("#pair-project").value;
+  const tags = $("#pair-offer").value.split(",").map(s=>s.trim());
+  const endpoint = data.endpoint;
+  let help = "";
+  if (!endpoint) help = "Start fo relay on the coordinator to generate an invitation.";
+  else if (!project) help = "Select a registered project.";
+  else if (!/^[a-zA-Z0-9][a-zA-Z0-9 _.-]*$/.test(project)) help = "Use fo join manually with the quoted project name.";
+  else if (tags.length>16 || !tags.every(tag=>/^[a-z][a-z0-9_-]{0,39}$/.test(tag))) help = "Enter up to 16 lowercase capabilities.";
+  $("#pair-command").textContent = help || 'fo join --url '+endpoint.url+' --pin '+endpoint.pin+' --project "'+project+'" --offer '+tags.join(",");
+  $("#copy-pair").disabled = !!help;
+}
+$("#pair-project").onchange = $("#pair-offer").oninput = pairPrompt;
+$("#copy-pair").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#pair-command").textContent); flash("Pairing command copied"); }
+  catch { flash("Select the command above to copy it."); }
+};
+$("#pair-first").onclick = $("#team-network").onclick = () => {
+  page("network"); $("#pairing").scrollIntoView({block:"center"}); $("#pair-project").focus();
+};
+function targets() {
+  const peers = paired().filter(d=>d.project===hf.project.value);
+  const offers = [...new Set(["probe","check",...peers.flatMap(d=>d.capabilities)])];
+  render("#offers",offers.map(c=>'<option value="'+esc(c)+'"></option>').join(""));
+  options(hf.target,peers.filter(d=>d.capabilities.includes(hf.capability.value)).map(
+    d=>[d.id,deviceLabel(d.id)+(d.online?"":" · offline")]),"Any approved match");
+}
+hf.project.onchange = hf.capability.oninput = targets;
+let handoffKey;
+function compose(d) {
+  $("#handoff-form").reset();
+  handoffKey = newKey();
+  firstProject(hf.project);
+  if (d) {
+    hf.project.value = d.project;
+    hf.need.value = "Verify connectivity to "+d.name;
+    hf.criteria.value = "A matching round-trip receipt";
+  }
+  targets();
+  if (d) hf.target.value = d.id;
+  $("#handoff-error").textContent = "";
+  $("#handoff-editor").showModal();
+}
+$("#new-request").onclick = () => compose();
+$("#handoff-form").onsubmit = async e=>{
+  e.preventDefault();
+  try {
+    await api("team/draft",{...Object.fromEntries(new FormData(e.target)),target:hf.target.value||null,request_key:handoffKey});
+    $("#handoff-editor").close();
+    page("team");
+    await refresh();
+    flash("Handoff saved for approval");
+  } catch(error) { $("#handoff-error").textContent = error.message; }
+};
+function card(header, title, details, buttons) {
+  return '<article class="decision"><div class="line">'+header+'</div><h3>'+esc(title)+'</h3>'+details+
+    '<div class="actions">'+buttons+'</div></article>';
+}
+function pairing(d) {
+  return card(badge("Pairing","warn")+esc(d.project),d.name,'<p>'+esc(d.capabilities.join(" · "))+
+    '</p><small>'+esc(d.id)+'</small>',button("pair",d.id,"Enter code","primary")+button("revoke",d.id,"Dismiss"));
+}
+const requestLink = id => button("request",id,"Details","link");
+function decision(r) {
+  let actions = requestLink(r.id);
+  if (r.state==="draft") actions += button("release",r.id,"Review & release","primary");
+  if (r.state==="needs_input") actions += button("answer",r.id,"Answer","primary");
+  if (r.state==="review") actions += button("accept-result",r.id,"Accept result","primary");
+  if (["held","uncertain"].includes(r.state)) actions += button("confirm-retry",r.id,"Confirm stopped & retry");
+  if (["held","uncertain","needs_input"].includes(r.state)) actions += button("confirm-reroute",r.id,"Reassign");
+  actions += button("decline",r.id,"Decline");
+  const detail = '<p>'+esc(r.criteria)+'</p><small>'+esc(deviceLabel(r.resume_device||r.target))+
+    (r.revision?' · '+esc(r.revision.slice(0,10)):"")+(r.parent?" · For "+esc(r.parent):"")+'</small>'+
+    (r.state==="needs_input"?'<p class="warn">'+esc(r.question)+'</p>':"")+
+    (r.evidence?'<pre>'+esc(r.evidence)+'</pre>':"");
+  return card(badge(r.state)+esc(r.project)+" · "+esc(r.capability),r.need,detail,actions);
+}
+function requestTable(rows) {
+  return table(rows,[["Request",r=>esc(r.need)+"<small>"+esc(r.project)+" · "+esc(r.capability)+"</small>"],
+    ["Status",r=>badge(r.state)],["",r=>requestLink(r.id)+(r.state==="queued"?button("decline",r.id,"Cancel")+
+      (r.target||r.resume_device?button("confirm-reroute",r.id,"Reassign"):""):"")]],
+    "No handoffs here.");
+}
+let noteKey, noteSerial=0;
+async function loadNotes() {
+  const project=$("#memory-project").value, query=$("#memory-filter").value;
+  const key=JSON.stringify([project,query,data.team.cursor]);
+  if (key===noteKey) return;
+  const serial=++noteSerial;
+  if (!project) { noteKey=key; render("#notes","<p>Select a project to view shared notes.</p>"); return; }
+  try {
+    const {notes}=await api("team/brief",{project,query,limit:20});
+    if (serial!==noteSerial) return;
+    noteKey=key;
+    render("#notes",notes.map(n=>'<details data-group="'+esc(n.id)+'"><summary>'+esc(n.summary)+
+      '</summary><small>'+esc(n.author)+" · "+esc(n.source)+'</small><pre>'+esc(n.technical||n.summary)+'</pre></details>').join("")||
+      '<p>No published notes match.</p>');
+  } catch(error) { flash(error.message); }
+}
+$("#memory-project").onchange=$("#memory-filter").oninput=loadNotes;
+$("#memory").onsubmit=async e=>{
+  e.preventDefault();
+  if (await action("team/remember",{...Object.fromEntries(new FormData(e.target)),project:$("#memory-project").value},
+    "Published to project memory")) e.target.reset();
+};
+function teamView() {
+  firstProject($("#pair-project")); firstProject($("#memory-project"));
+  pairPrompt(); loadNotes();
+  const pending=data.team.devices.filter(d=>d.state==="pending").map(pairing);
+  render("#pending-devices",pending.join(""));
+  render("#paired",table(paired(),[
+    ["Device",d=>esc(d.name)+"<small>"+esc(d.project)+" · "+esc(d.id.slice(-6))+"</small>"],
+    ["Connection",d=>badge(d.online?"Online":"Offline",d.online?"ok":"")+"<small>"+(d.verified?"Probe verified":"No probe yet")+"</small>"],
+    ["Offers",d=>esc(d.capabilities.join(", "))],["Work",d=>esc(d.active||"—")+"<small>"+d.turns+" turns · "+Math.round(d.seconds||0)+" s</small>"],
+    ["",d=>(d.capabilities.includes("probe")?button("test-peer",d.id,"Test"):"")+button("revoke",d.id,"Revoke")]
+  ],"Pair a device to see its heartbeat and capabilities."));
+  const busy=["reserved","running","queued","waiting"];
+  const decisions=[...pending,
+    ...data.team.requests.filter(r=>!busy.includes(r.state)).map(decision),
+    ...data.team.proposals.map(n=>card(badge("Memory","warn")+esc(n.project),n.summary,
+      '<p>'+esc(n.technical)+'</p><small>'+esc(n.source)+'</small>',
+      button("publish",n.id,"Publish","primary")+button("dismiss",n.id,"Decline"))),
+    ...data.inbox.map(r=>card(badge(r.status)+esc(r.project),r.task,"",button("run",r.id,"Review diff","primary")))];
+  $("#team-count").textContent=decisions.length||"";
+  $("#pending-count").textContent=decisions.length;
+  render("#decisions",decisions.join("")||'<p>All caught up. New drafts, questions and reviews will appear here.</p>');
+  render("#in-flight",requestTable(data.team.requests.filter(r=>busy.includes(r.state))));
+  render("#recent-requests",requestTable(data.team.recent));
+  render("#team-summary",paired().map(d=>'<div class="line">'+badge(d.online?(d.active?"Working":"Online"):"Offline",d.online?"ok":"")+
+    esc(d.name)+'</div><small>'+esc([d.project,...d.capabilities].join(" · "))+'</small>').join("")||"<p>No paired devices.</p>");
+}
+async function reviewRelease(id) {
+  const r=await api("team/request/"+id);
+  const {notes}=await api("team/brief",{project:r.project,limit:40});
+  modal("Release handoff",'<p>'+esc(r.project)+' · '+esc(r.capability)+' · '+esc(deviceLabel(r.target))+'</p>'+
+    '<h3>'+esc(r.need)+'</h3><p>'+esc(r.criteria)+'</p><small>'+esc(r.revision||"No Git revision")+'</small>'+
+    '<label>Share one project note<select id="share-note"></select></label><div id="note-preview"></div>'+
+    '<p>The selected worker will receive this request and any attached note. Its local adapter may contact a provider.</p>'+
+    '<div class="actions">'+button("send-request",id,"Release to queue","primary")+'</div>');
+  const select=$("#share-note");
+  options(select,notes.map(n=>[n.id,n.summary]),"Share no notes");
+  select.onchange=()=>{
+    const n=notes.find(n=>n.id===select.value);
+    $("#note-preview").innerHTML=n?'<pre>'+esc([n.summary,n.technical,n.source].join("\n"))+'</pre>':"";
+  };
+}
+document.addEventListener("click",async e=>{
+  const b=e.target.closest("[data-action]");
+  if (!b) return;
+  const {action:kind,id}=b.dataset;
+  try {
+    if (kind==="test-peer") compose(paired().find(d=>d.id===id));
+    if (kind==="pair") {
+      const code=prompt("Enter the code displayed on the other device. Confirm only the intended device and capabilities.");
+      if (code) await action("team/approve",{did:id,code},"Paired");
+    }
+    if (kind==="revoke" && confirm("Deny further access? A running local command may still finish.")) await action("team/revoke",{did:id});
+    if (kind==="request") {
+      const r=await api("team/request/"+id);
+      modal("Handoff history","<h3>"+esc(r.need)+"</h3><pre>"+esc(JSON.stringify(r,null,2))+"</pre>");
+    }
+    if (kind==="publish" || kind==="dismiss") await action("team/note",{nid:id,publish:kind==="publish"});
+    if (kind==="release") await reviewRelease(id);
+    if (kind==="send-request") {
+      const note_id=$("#share-note").value||null;
+      $("#details").close();
+      await action("team/decide",{rid:id,action:"release",note_id},"Released");
+    }
+    if (kind==="answer") {
+      const answer=prompt("Your answer will be sent to the original worker to resume this request.");
+      if (answer) await action("team/decide",{rid:id,action:"answer",answer});
+    }
+    if (kind==="confirm-retry" && confirm("Have you checked the prior result and confirmed the original worker has stopped? This authorizes a new attempt."))
+      await action("team/decide",{rid:id,action:kind});
+    if (kind==="confirm-reroute" && confirm("Confirm the previous worker has stopped. Return this request to draft for any eligible worker? Previous answers and shared notes stay private."))
+      await action("team/decide",{rid:id,action:kind});
+    if (kind==="decline" && confirm("Close this handoff?")) await action("team/decide",{rid:id,action:kind});
+    if (kind==="accept-result") await action("team/decide",{rid:id,action:"accept"},"Result accepted");
+  } catch(error) { flash(error.message); }
+});
 page("goals");
 refresh();
 setInterval(refresh,4000);

@@ -13,6 +13,7 @@
     <nav aria-label="Workspace">
       <button data-page="goals">Objectives</button>
       <button data-page="queue">Queue <span id="count"></span></button>
+      <button data-page="team">Inbox <span id="team-count"></span></button>
       <button data-page="network">Network</button>
       <button data-page="history">Activity</button>
     </nav>
@@ -32,7 +33,7 @@
           <form id="setup">
             <fieldset>
               <h2>What should keep improving?</h2>
-              <p>Set one goal for this project, or <button type="button" class="link" id="map-only">map what you have first</button>.</p>
+              <p>Set one goal for this project, <button type="button" class="link" id="map-only">map what you have first</button> or <button type="button" class="link" id="pair-first">pair a device</button>.</p>
               <label>Objective<input name="goal" maxlength="2000" required placeholder="Make the first level playable with a controller"></label>
               <label>Project<select name="project" required></select></label>
               <div id="project-help" class="hint"></div>
@@ -92,12 +93,48 @@
         <select name="project" aria-label="Project" required></select><button>Add schedule</button></form>
     </section>
   </div>
+  <div id="team" class="page" hidden>
+    <div class="section-head"><div><h1>Team inbox</h1><p>Review questions, project knowledge and results from paired devices.</p></div>
+      <button id="new-request" class="primary">+ New handoff</button></div>
+    <div class="columns">
+      <div>
+        <section><div class="between"><h2>Needs your decision</h2><span id="pending-count"></span></div><div id="decisions"></div></section>
+        <section><h2>In progress</h2><div id="in-flight"></div></section>
+        <section><h2>Closed handoffs</h2><div id="recent-requests"></div></section>
+      </div>
+      <aside>
+        <section><h2>Project memory</h2>
+          <label>Project<select id="memory-project"></select></label>
+          <label>Search<input type="search" id="memory-filter" placeholder="Summary, details or source"></label>
+          <div id="notes"></div>
+          <details><summary>Publish a note</summary><form id="memory">
+            <label>Summary<textarea name="summary" rows="2" required maxlength="800"></textarea></label>
+            <label>Source<input name="source" required maxlength="400" placeholder="Commit, run or design document"></label>
+            <label>Technical details<textarea name="technical" rows="3" maxlength="4000"></textarea></label>
+            <small>Visible to coordinator agents. You choose what to share on each handoff. Keep secrets out.</small>
+            <div class="actions"><button>Publish</button></div>
+          </form></details>
+        </section>
+        <section><h2>Connected team</h2><div id="team-summary"></div><div class="actions"><button id="team-network">Manage devices</button></div></section>
+      </aside>
+    </div>
+  </div>
   <div id="network" class="page" hidden>
     <div class="section-head"><div><h1>Network map</h1><p>Group computers, pools, storage and sidekicks by what they contribute.</p></div><button class="primary" data-add>+ Add resource</button></div>
     <div class="columns"><section><div class="between"><h2>Resources</h2><input type="search" id="filter" placeholder="Filter by name or role" aria-label="Filter resources"></div><div id="fullmap"></div></section>
-      <aside><section><h2>Access &amp; connections</h2><p>Mapped devices are inventory only. Adding a label never grants file access, connects a remote service or reserves a GPU.</p>
+      <aside><section id="pairing"><h2>Pair a device</h2>
+        <p>Which project should this device help with?</p>
+        <label>Project<select id="pair-project"></select></label>
+        <label>What can it do?<input id="pair-offer" value="probe" maxlength="250"></label>
+        <small>Start with probe for a round trip. Add check or a local adapter name separated by commas once it’s configured.</small>
+        <pre id="pair-command"></pre>
+        <button id="copy-pair" disabled>Copy command</button>
+        <p>Run this on the other device with FusionOpen 0.3 installed. Confirm its code here within 10 minutes.</p>
+        <div id="pending-devices"></div>
+      </section><section><h2>Access &amp; connections</h2><p>Mapped devices are inventory only. Adding a label never grants file access, connects a remote service or reserves a GPU.</p>
         <p>Configured workers come from <code>config.yaml</code>. Check sign-in and model access on the coordinator with <code>fo doctor</code>.</p>
         <h3>Register a Git project</h3><pre>fo project add ./my-app --name demo --test "pytest -q"</pre><small>Use your own folder and check command. Registered commands run locally.</small></section></aside></div>
+    <section><h2>Paired devices</h2><div id="paired"></div></section>
     <section><h2>Configured workers</h2><div id="workers"></div></section>
   </div>
   <div id="history" class="page" hidden>
@@ -106,6 +143,17 @@
     <section><h2>Audit log</h2><div id="audit"></div></section>
   </div>
 </main>
+<dialog id="handoff-editor"><form id="handoff-form">
+  <div class="between"><h2>New handoff</h2><button type="button" data-close>Close</button></div>
+  <label>Project<select name="project" required></select></label>
+  <label>Capability<input name="capability" required value="probe" maxlength="40" pattern="[a-z][a-z0-9_\-]{0,39}" list="offers"></label><datalist id="offers"></datalist>
+  <label>Send to<select name="target"></select></label>
+  <label>Requested work<textarea name="need" rows="3" maxlength="2000" required placeholder="Verify this device can return a receipt"></textarea></label>
+  <label>Evidence required<textarea name="criteria" rows="2" maxlength="2000" required placeholder="A matching round-trip receipt"></textarea></label>
+  <small>Uses the current committed revision for Git projects. A draft needs approval before dispatch.</small>
+  <p class="bad" id="handoff-error" role="alert"></p>
+  <div class="actions"><button class="primary">Save draft</button></div>
+</form></dialog>
 <dialog id="editor"><form id="resource">
   <div class="between"><h2 id="resource-heading">Add resource</h2><button type="button" data-close>Close</button></div>
   <input name="id" type="hidden">

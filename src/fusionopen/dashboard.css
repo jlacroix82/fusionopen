@@ -21,8 +21,15 @@ nav {gap:3px}
 nav button,.plain,.link {border-color:transparent; background:transparent; color:var(--muted)}
 nav button.selected {background:var(--soft); color:var(--accent)}
 #service {margin-left:auto}
-#count:empty {display:none}
-#count {font-size:11px; padding:2px 5px; background:var(--accent); color:var(--on); border-radius:5px}
+#count:empty,#team-count:empty {display:none}
+#count,#team-count {font-size:11px; padding:2px 5px; background:var(--accent); color:var(--on); border-radius:5px}
+.decision {padding:16px 0 2px; margin-top:14px; border-top:1px solid var(--line)}
+.decision h3 {font-size:16px; margin-top:9px}
+.decision .line,.decision .actions {flex-wrap:wrap}
+.decision p {white-space:pre-wrap}
+#pair-command {user-select:all}
+#team-summary .line {margin-top:12px; flex-wrap:wrap}
+#memory summary {overflow-wrap:anywhere}
 .section-head,.between {justify-content:space-between}
 .section-head {margin:32px 0 24px}
 .section-head>button {flex:none}
@@ -92,7 +99,7 @@ td button {font-size:12px; padding:4px 8px}
 pre,code {font:12.5px/1.55 ui-monospace,monospace; overflow-wrap:anywhere; white-space:pre-wrap}
 pre {background:var(--bg); padding:14px; max-height:420px; overflow:auto; border-radius:8px}
 #notice {position:fixed; z-index:5; left:50%; transform:translateX(-50%); bottom:18px; width:max-content; max-width:90%; background:var(--ink); padding:12px 20px; border-radius:10px; color:var(--card); box-shadow:0 3px 15px #0002}
-@media(max-width:840px) {
+@media(max-width:940px) {
   .wrap {padding:0 18px}
   .bar {flex-wrap:wrap; gap:9px; padding-block:13px}
   nav {order:3; width:100%; overflow-x:auto}

@@ -52,6 +52,34 @@ create table if not exists occurrences (
   schedule text not null, minute text not null, job text,
   primary key (schedule, minute)
 );
+create table if not exists devices (
+  id text primary key, name text not null, project text not null, capabilities text not null,
+  secret_hash text unique not null, code_hash text, created real not null, last_seen real,
+  state text not null, verified real
+);
+create table if not exists project_notes (
+  id text primary key, project text not null, summary text not null, technical text not null,
+  source text not null, author text not null, state text not null, created real not null
+);
+create index if not exists project_memory on project_notes(project,state,created desc);
+create table if not exists handoffs (
+  id text primary key, request_key text unique, request_hash text, project text not null, objective text,
+  capability text not null, need text not null, criteria text not null, revision text,
+  target text, resume_device text, parent text, depth integer not null default 0,
+  state text not null, created real not null, updated real not null,
+  turn text, question text, answer text, evidence text, context text
+);
+create index if not exists handoff_queue on handoffs(project,state,created);
+create table if not exists remote_turns (
+  id text primary key, request text not null, device text not null, lease_hash text not null,
+  state text not null, reserved real not null, launched real, seen real not null, finished real,
+  receipt text, report text
+);
+create index if not exists remote_slots on remote_turns(device,state);
+create table if not exists team_events (
+  seq integer primary key autoincrement, project text not null, subject text not null,
+  kind text not null, created real not null
+);
 """
 
 

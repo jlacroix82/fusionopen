@@ -1,4 +1,4 @@
-"""Worker-only HTTPS. No owner methods, shell, file service or dashboard routes."""
+"""Worker-only HTTPS, including turn-scoped transfers. No dashboard or owner routes."""
 from __future__ import annotations
 
 import hashlib
@@ -13,16 +13,21 @@ from urllib.parse import urlsplit
 
 from . import ledger, team
 
-LIMIT = 65536
+LIMIT = 600 * 1024
 ROUTES = {
     "enroll": {"name", "project", "capabilities"},
     "poll": set(), "launch": {"turn", "lease"}, "pulse": {"turn", "lease"},
     "finish": {"turn", "lease", "report"},
+    "chunk": {"turn", "lease", "aid", "offset"},
+    "upload": {"turn", "lease", "offset", "data", "digest", "name"},
 }
 
 
 def dispatch(op, token, body):
-    if op not in ROUTES or not isinstance(body, dict) or set(body) != ROUTES[op]:
+    keys = ROUTES.get(op)
+    if op == "enroll" and isinstance(body, dict) and "spec" in body:
+        keys = keys | {"spec"}
+    if keys is None or not isinstance(body, dict) or set(body) != keys:
         raise ValueError("invalid worker payload")
     if op == "enroll":
         return team.enroll(token=token, **body)
@@ -51,7 +56,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
             return self._reply(403, {})
         try:
             size = int(self.headers.get("content-length", "-1"))
-            if not 0 < size <= LIMIT or self.headers.get_content_type() != "application/json":
+            if not 0 < size <= (LIMIT if op == "upload" else 65536) or self.headers.get_content_type() != "application/json":
                 raise ValueError
             body = json.loads(self.rfile.read(size).decode())
             result = dispatch(op, auth[7:], body)
@@ -59,6 +64,8 @@ class WorkerHandler(BaseHTTPRequestHandler):
             return self._reply(403, {})
         except (ValueError, KeyError, TypeError, RecursionError):
             return self._reply(400, {})
+        except OSError:
+            return self._reply(503, {})
         self._reply(200, result)
 
 

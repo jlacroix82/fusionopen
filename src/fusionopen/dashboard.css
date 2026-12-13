@@ -99,7 +99,14 @@ td button {font-size:12px; padding:4px 8px}
 pre,code {font:12.5px/1.55 ui-monospace,monospace; overflow-wrap:anywhere; white-space:pre-wrap}
 pre {background:var(--bg); padding:14px; max-height:420px; overflow:auto; border-radius:8px}
 #notice {position:fixed; z-index:5; left:50%; transform:translateX(-50%); bottom:18px; width:max-content; max-width:90%; background:var(--ink); padding:12px 20px; border-radius:10px; color:var(--card); box-shadow:0 3px 15px #0002}
-@media(max-width:940px) {
+.metrics {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px}
+.metrics section {padding:16px 20px}
+.metrics b {display:block; font-size:26px; letter-spacing:-.7px}
+.metrics small {margin:0}
+#pool-form {align-items:end}
+#file-table form {margin:0}
+#brief-body .actions {flex-wrap:wrap}
+@media(max-width:1040px) {
   .wrap {padding:0 18px}
   .bar {flex-wrap:wrap; gap:9px; padding-block:13px}
   nav {order:3; width:100%; overflow-x:auto}
@@ -109,6 +116,7 @@ pre {background:var(--bg); padding:14px; max-height:420px; overflow:auto; border
   section,dialog {padding:17px}
 }
 @media(max-width:490px) {
+  .metrics {grid-template-columns:1fr 1fr; gap:0 10px}
   .pair {grid-template-columns:1fr; gap:0}
   .bar .brand {font-size:17px}
   .inline>* {flex-basis:100%!important}

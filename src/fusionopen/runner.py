@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -16,7 +17,7 @@ from getpass import getpass
 
 import yaml
 
-from . import config, ledger, relay, team, worktree
+from . import artifacts, briefing, config, fleet, ledger, peer, relay, team, worktree
 
 
 def _path(profile):
@@ -47,18 +48,28 @@ def _check_project(name):
 
 def join(args):
     path = _path(args.profile)
+    output = getattr(args, "output_name", "result.bin")
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}", output)
+            or output.lower() in ("input.asset", "source.pack", "checkout")):
+        raise ValueError("choose a plain result filename")
     tags = sorted({team._tag(c.strip()) for c in args.offer.split(",")})
+    spec = fleet.spec(pool=getattr(args, "pool", ""), gpus=getattr(args, "gpus", 0),
+                      ram_gb=getattr(args, "ram_gb", 0), models=getattr(args, "model", []))
     for tag in tags:
-        if tag == "check":
+        if tag in ("check", "sync-check"):
             _check_project(args.project)
+        elif tag == "hermes":
+            if not shutil.which("hermes") or not spec["models"]:
+                raise ValueError("hermes requires its CLI on PATH and a local --model selection")
         elif tag != "probe":
             _command(args.project, tag)
     profile = dict(url=args.url, pin=args.pin, project=args.project,
+                   spec=spec, provider=getattr(args, "provider", None), output_name=output,
                    capabilities=tags, token=secrets.token_hex(32))
     # Exclusive create also prevents a second join from replacing working credentials.
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
         try:
-            result = relay.call(profile, "enroll", name=args.name, project=args.project, capabilities=tags)
+            result = relay.call(profile, "enroll", name=args.name, project=args.project, capabilities=tags, spec=spec)
             json.dump(profile | {"id": result["id"]}, f)
         except Exception:
             f.close()
@@ -85,7 +96,7 @@ def _check(task):
         worktree.remove(p, wt, branch, delete_branch=True)
 
 
-def perform(profile, task, turn):
+def perform(profile, task, turn, lease=None):
     tag = task["capability"]
     if task["project"] != profile["project"] or tag not in profile["capabilities"]:
         raise ValueError("outside this device profile")
@@ -93,6 +104,10 @@ def perform(profile, task, turn):
         return {"outcome": "done", "evidence": team.proof(task, turn)}
     if tag == "check":
         return _check(task)
+    if tag == "hermes":
+        return peer.hermes(profile, task)
+    if tag == "sync-check":
+        return peer.sync_check(profile, task, dict(turn=turn, lease=lease), _check_project(task["project"]))
     # No remote argument substitution, environment variables, paths or shell fragments.
     argv = _command(profile["project"], tag)
     proc = subprocess.run(argv, input=json.dumps(task).encode(), capture_output=True, timeout=1800,
@@ -130,9 +145,10 @@ def once(profile):
     pulse.start()
     try:
         try:
-            report = perform(profile, assignment["task"], ref["turn"])
+            report = perform(profile, assignment["task"], **ref)
         except Exception as exc:
-            report = {"outcome": "failed", "evidence": f"Local worker error ({type(exc).__name__})."}
+            detail = str(exc)[:200] if type(exc) is ValueError else type(exc).__name__
+            report = {"outcome": "failed", "evidence": f"Local worker error ({detail})."}
         for retry in range(3):
             try:
                 return relay.call(profile, "finish", **ref, report=report)["state"]
@@ -182,7 +198,9 @@ def owner(args):
         return
     elif op == "draft":
         data = {"id": team.draft(args.project, args.capability, args.need, args.criteria, target=args.target,
-                                 run_id=args.run_id, objective=args.objective)}
+                                 run_id=args.run_id, objective=args.objective,
+                                 requirements={k: getattr(args, k) for k in
+                                               ("pool", "units", "gpus", "ram_gb", "model", "asset", "return_mb")})}
     elif op == "brief":
         data = team.brief(args.project, args.query)
     elif op == "remember":
@@ -194,6 +212,41 @@ def owner(args):
 
 
 def commands(sub: argparse._SubParsersAction):
+    s = sub.add_parser("brief", help="work completed, provider estimates and pending decisions")
+    s.add_argument("--hours", type=int, default=24)
+    s.add_argument("--latest", action="store_true", help="show last saved 07:00 local briefing")
+    s.set_defaults(fn=lambda a: print(ledger.dumps(briefing.latest() if a.latest else briefing.report(a.hours))))
+    s = sub.add_parser("pool", help="set total and externally reserved shared capacity")
+    s.add_argument("name")
+    s.add_argument("capacity", type=int)
+    s.add_argument("--reserved", type=int, default=0)
+    s.set_defaults(fn=lambda a: fleet.set_pool(a.name, a.capacity, a.reserved))
+    s = sub.add_parser("onboard", help="guide pairing without credentials")
+    s.add_argument("--project", default="")
+    s.add_argument("--role", default="")
+    s.add_argument("--model", default="")
+    s.add_argument("--device", default="")
+    s.set_defaults(fn=lambda a: print(ledger.dumps(fleet.onboard(a.project, a.role, a.device, a.model))))
+    s = sub.add_parser("artifact", help="manage immutable files and storage")
+    ops = s.add_subparsers(dest="operation", required=True)
+    ops.add_parser("status").set_defaults(fn=lambda a: print(ledger.dumps(artifacts.status())))
+    cmd = ops.add_parser("list")
+    cmd.add_argument("--project")
+    cmd.set_defaults(fn=lambda a: print(ledger.dumps(artifacts.listing(a.project))))
+    cmd = ops.add_parser("add")
+    cmd.add_argument("project")
+    cmd.add_argument("file")
+    cmd.add_argument("--kind", default="asset", choices=["build","asset","checkpoint","evidence"])
+    cmd.set_defaults(fn=lambda a: print(artifacts.add(a.project, a.file, a.kind)))
+    for op in ("verify", "export"):
+        cmd = ops.add_parser(op)
+        cmd.add_argument("id")
+        if op == "export":
+            cmd.add_argument("destination")
+        cmd.set_defaults(fn=lambda a: print(ledger.dumps(artifacts.export(a.id, getattr(a, "destination", None)))))
+    cmd = ops.add_parser("migrate")
+    cmd.add_argument("directory")
+    cmd.set_defaults(fn=lambda a: print(ledger.dumps(artifacts.migrate(a.directory))))
     s = sub.add_parser("relay", help="serve only the private HTTPS worker protocol")
     s.add_argument("--bind", default="127.0.0.1")
     s.add_argument("--port", type=int, default=18766)
@@ -206,6 +259,12 @@ def commands(sub: argparse._SubParsersAction):
     s.add_argument("--project", required=True)
     s.add_argument("--name", default=socket.gethostname())
     s.add_argument("--offer", default="probe")
+    s.add_argument("--model", action="append", help="advertise a locally available model, repeatable")
+    s.add_argument("--provider", help="worker-side Hermes provider")
+    s.add_argument("--output-name", default="result.bin", help="local sync-check result filename")
+    s.add_argument("--pool", default="")
+    s.add_argument("--gpus", type=int, default=0)
+    s.add_argument("--ram-gb", type=int, default=0)
     s.add_argument("--enroll-only", action="store_true")
     s.set_defaults(fn=join, once=False)
     r = sub.add_parser("runner", help="resume an enrolled outbound worker")
@@ -233,6 +292,11 @@ def commands(sub: argparse._SubParsersAction):
     draft.add_argument("--target")
     draft.add_argument("--objective")
     draft.add_argument("--run-id")
+    draft.add_argument("--model", default="")
+    draft.add_argument("--pool", default="")
+    draft.add_argument("--asset")
+    for flag in ("units", "gpus", "ram-gb", "return-mb"):
+        draft.add_argument("--" + flag, type=int, default=0)
     brief = actions.add_parser("brief")
     brief.add_argument("project")
     brief.add_argument("--query", default="")

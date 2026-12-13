@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import audit, config, engine, ledger, policy, worktree
+from . import audit, config, coordinator, engine, ledger, objectives, policy, worktree
 from .adapters import cli_agent
 from .orchestrator import make_plan
 
@@ -134,6 +134,11 @@ def _resolve_project(cfg, name: str | None):
 def cmd_run(a):
     cfg = _cfg()
     project = _resolve_project(cfg, a.project)
+    if a.enqueue and not a.dry_run:
+        print(coordinator.request(cfg, a.task, project.name if project else None, effort=a.effort,
+                                  pattern=a.pattern, workers=a.workers.split(",") if a.workers else None,
+                                  orchestrator=a.orchestrator, key=a.key, priority=a.priority))
+        return
     plan = make_plan(cfg, a.task, project, effort=a.effort, pattern=a.pattern,
                      workers=a.workers.split(",") if a.workers else None, orchestrator=a.orchestrator)
     print(f"plan: {plan.kind} / {plan.pattern} via {plan.orchestrator}: {' -> '.join(plan.workers)}")
@@ -145,11 +150,73 @@ def cmd_run(a):
         return
     if plan.kind == "code" and project is None:
         sys.exit("code tasks need a project: pass --project or run inside a registered folder")
-    out = engine.execute(cfg, plan, project, a.task)
+    out = coordinator.run_now(cfg, plan, project, a.task)
     print(f"\nrun {out.run_id}: {out.status}" + (f" by {out.winner}" if out.winner else ""))
     if out.branch and out.status in ("ready", "blocked"):
         print(f"branch {out.branch}\n  review: fo diff {out.run_id}\n  merge:  fo accept {out.run_id}\n  drop:   fo discard {out.run_id}")
     print("\n" + out.summary[-3000:])
+
+
+def cmd_evaluate(a):
+    import json
+    from .evaluation import compare
+    try:
+        report = json.loads(Path(a.report).read_text(encoding="utf-8-sig"))
+    except OSError as exc:
+        raise ValueError(str(exc)) from exc
+    print(ledger.dumps(compare(report, min_cases=a.min_cases, max_slowdown=a.max_slowdown)))
+
+
+def cmd_coordinator(a):
+    if a.once:
+        if job := coordinator.claim():
+            print(ledger.dumps(coordinator.perform(job).__dict__))
+        else:
+            print("No eligible work")
+        return
+    print("FusionOpen coordinator running. Ctrl+C to stop.")
+    try:
+        coordinator.Runner().run()
+    except KeyboardInterrupt:
+        pass
+
+
+def cmd_queue(a):
+    if a.pause or a.resume:
+        coordinator.pause(a.pause)
+    elif a.cancel:
+        coordinator.cancel(a.cancel)
+    elif a.confirm_stopped:
+        coordinator.retire(a.confirm_stopped)
+    print(ledger.dumps(coordinator.get(a.id) if a.id else coordinator.snapshot()))
+
+
+def cmd_objective(a):
+    if a.action == "list":
+        print(ledger.dumps(objectives.listing()))
+    elif a.action == "create":
+        if not (a.goal and a.criteria and a.project and a.step and a.lead):
+            raise ValueError("create needs --goal, -p, --criteria, --step and --lead")
+        print(objectives.create(goal=a.goal, project=a.project, criteria=a.criteria, steps=a.step,
+                                lead=a.lead, partner=a.partner, reviewer=a.reviewer, budget=a.budget,
+                                mode=a.mode, priority=a.priority, request_key=a.key, planner=a.planner))
+    elif not a.id:
+        raise ValueError("provide an objective id")
+    elif a.action == "start":
+        print(objectives.start(a.id))
+    elif a.action == "handoff":
+        for filename, body in objectives.handoff(a.id).items():
+            print(f"\n--- {filename} ---\n{body}")
+    elif a.action == "propose":
+        if not a.step or len(a.step) != 1:
+            raise ValueError("supply one --step")
+        objectives.propose(a.id, a.step[0])
+    elif a.action in ("approve", "reject"):
+        if not a.step or len(a.step) != 1:
+            raise ValueError("pass the exact proposed --step")
+        objectives.decide_proposal(a.id, a.step[0], a.action == "approve")
+    else:
+        objectives.pause(a.id, a.action == "pause")
 
 
 def cmd_runs(a):
@@ -313,7 +380,47 @@ def main(argv=None):
     s.add_argument("--workers", "-w", help="comma list: skip planning and use these, in order")
     s.add_argument("--orchestrator", "-o", choices=["rules", "model"])
     s.add_argument("--dry-run", action="store_true", help="show the plan only")
+    s.add_argument("--enqueue", action="store_true", help="save and return the task ID without waiting")
+    s.add_argument("--key", help="stable request key for --enqueue")
+    s.add_argument("--priority", type=int, default=0, help="priority for --enqueue (-10..10)")
     s.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("evaluate", help="compare paired model results offline without switching models")
+    s.add_argument("report", help="JSON file containing paired cases")
+    s.add_argument("--min-cases", type=int, default=20)
+    s.add_argument("--max-slowdown", type=float, default=1.25)
+    s.set_defaults(fn=cmd_evaluate)
+
+    s = sub.add_parser("coordinator", help="dispatch durable work without a dashboard")
+    s.add_argument("--once", action="store_true", help="run at most one eligible task and exit")
+    s.set_defaults(fn=cmd_coordinator)
+
+    s = sub.add_parser("queue", help="inspect and control persistent assignments")
+    s.add_argument("id", nargs="?")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--pause", action="store_true")
+    g.add_argument("--resume", action="store_true")
+    g.add_argument("--cancel", metavar="JOB")
+    g.add_argument("--confirm-stopped", metavar="JOB", help="retire a silent worker after confirming its exit")
+    s.set_defaults(fn=cmd_queue)
+
+    s = sub.add_parser("objective", help="create a draft, approve work, or inspect progress")
+    s.add_argument("action", choices=["list", "create", "start", "pause", "resume", "handoff",
+                                      "propose", "approve", "reject"])
+    s.add_argument("id", nargs="?")
+    s.add_argument("--goal")
+    s.add_argument("--project", "-p")
+    s.add_argument("--criteria")
+    s.add_argument("--step", action="append", help="one milestone, repeat in order")
+    s.add_argument("--lead")
+    s.add_argument("--partner")
+    s.add_argument("--planner", help="opt in to one API suggestion after the last merge")
+    s.add_argument("--reviewer")
+    s.add_argument("--mode", choices=["supervised", "batch"], default="supervised")
+    s.add_argument("--budget", type=int, default=1)
+    s.add_argument("--priority", type=int, default=0)
+    s.add_argument("--key")
+    s.set_defaults(fn=cmd_objective)
 
     s = sub.add_parser("runs", help="list recent runs")
     s.add_argument("--limit", type=int, default=20)

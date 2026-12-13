@@ -21,14 +21,18 @@ def is_git_repo(path: Path) -> bool:
                           capture_output=True, text=True, encoding="utf-8", errors="replace").returncode == 0
 
 
-def create(project: Project, run_id: str, label: str) -> tuple[Path, str]:
+def revision(project: Project, ref: str = "HEAD") -> str:
+    return _git(project.path, "rev-parse", "--verify", f"{ref}^{{commit}}")
+
+
+def create(project: Project, run_id: str, label: str, *, base: str | None = None) -> tuple[Path, str]:
     """Return (workdir, branch). With isolation: none the project folder is used as is."""
     if project.isolation == "none":
         return project.path, ""
     if not is_git_repo(project.path):
         raise RuntimeError(f"{project.path} is not a git repository; run `git init` there "
                            f"or set isolation: none for project {project.name}")
-    base = _git(project.path, "rev-parse", "HEAD")
+    base = base or revision(project)
     branch = f"fo/{run_id}-{label}"
     wt = home() / "worktrees" / project.name / f"{run_id}-{label}"
     wt.parent.mkdir(parents=True, exist_ok=True)

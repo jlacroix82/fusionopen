@@ -14,7 +14,7 @@ import uuid
 
 import yaml
 
-from . import audit, config, engine
+from . import audit, config, coordinator, engine
 from .orchestrator import make_plan
 
 
@@ -98,7 +98,7 @@ def run_one(item: dict) -> engine.Outcome:
     plan = make_plan(cfg, item["task"], project, effort=item.get("effort"), pattern=item.get("pattern"),
                      workers=item.get("workers"))
     audit.log("schedule_fired", id=item["id"], project=item["project"])
-    return engine.execute(cfg, plan, project, item["task"])
+    return coordinator.run_now(cfg, plan, project, item["task"])
 
 
 def due(now: dt.datetime) -> list[dict]:
@@ -106,26 +106,40 @@ def due(now: dt.datetime) -> list[dict]:
 
 
 class Scheduler(threading.Thread):
-    """Checks once per minute; each due item runs in its own thread so a long run never blocks others.
-    An item that is still running when it comes due again is skipped."""
+    """Persist due occurrences. In service mode the coordinator handles all dispatch."""
 
-    def __init__(self):
+    def __init__(self, standalone=True):
         super().__init__(daemon=True)
+        self.standalone = standalone
         self.running: set[str] = set()
         self.stop_event = threading.Event()
 
-    def tick(self, now: dt.datetime) -> list[str]:
+    def tick(self, now: dt.datetime, *, submit_only=False) -> list[str]:
         started = []
         for item in due(now):
-            if item["id"] in self.running:
-                audit.log("schedule_skipped", id=item["id"], why="previous run still going")
+            try:
+                cfg = config.load()
+                project = cfg.projects[item["project"]]
+                plan = make_plan(cfg, item["task"], project, effort=item.get("effort"),
+                                 pattern=item.get("pattern"), workers=item.get("workers"))
+                rid = coordinator.submit(cfg, plan, project, item["task"],
+                                         occurrence=(item["id"], now.isoformat(timespec="minutes")))
+            except Exception as exc:
+                audit.log("schedule_error", id=item["id"], error=str(exc))
+                continue
+            if not rid:
+                audit.log("schedule_skipped", id=item["id"], why="duplicate or previous run still active")
+                continue
+            started.append(item["id"])
+            audit.log("schedule_fired", id=item["id"], run_id=rid)
+            if submit_only:
                 continue
             self.running.add(item["id"])
-            started.append(item["id"])
 
-            def go(it=item):
+            def go(it=item, job_id=rid):
                 try:
-                    run_one(it)
+                    if job := coordinator.claim(job_id):
+                        coordinator.perform(job)
                 except Exception as e:  # noqa: BLE001 - logged, scheduler keeps going
                     audit.log("schedule_error", id=it["id"], error=f"{type(e).__name__}: {e}")
                 finally:
@@ -135,10 +149,16 @@ class Scheduler(threading.Thread):
         return started
 
     def run(self):
+        runner = coordinator.Runner()
+        if self.standalone:
+            runner.start()
         last = None
-        while not self.stop_event.is_set():
-            now = dt.datetime.now().replace(second=0, microsecond=0)
-            if now != last:
-                last = now
-                self.tick(now)
-            self.stop_event.wait(5)
+        try:
+            while not self.stop_event.is_set():
+                now = dt.datetime.now().replace(second=0, microsecond=0)
+                if now != last:
+                    last = now
+                    self.tick(now, submit_only=True)
+                self.stop_event.wait(5)
+        finally:
+            runner.stop_event.set()

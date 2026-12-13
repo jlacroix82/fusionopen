@@ -1,135 +1,124 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FusionOpen</title>
-<style>
-  :root { --bg:#f7f7f5; --card:#fff; --ink:#1d1d1b; --muted:#6b6b66; --line:#e4e3de; --accent:#2f5bd3;
-          --ok:#1f7a3d; --warn:#a15c00; --bad:#b3261e; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#161615; --card:#1f1f1d; --ink:#ececea; --muted:#9a9a94; --line:#33332f; --accent:#7d9bff;
-            --ok:#5cc27e; --warn:#e0a14a; --bad:#ff7b72; } }
-  * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
-  header { display:flex; align-items:baseline; gap:12px; padding:16px 24px; border-bottom:1px solid var(--line); }
-  header h1 { margin:0; font-size:18px; }
-  header span { color:var(--muted); }
-  main { display:grid; grid-template-columns: 1fr 1fr; gap:16px; padding:16px 24px; }
-  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; min-width:0; }
-  section.wide { grid-column: 1 / -1; }
-  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 10px; }
-  table { width:100%; border-collapse:collapse; }
-  td, th { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { font-weight:600; color:var(--muted); font-size:12px; }
-  .pill { display:inline-block; padding:0 7px; border-radius:99px; font-size:12px; border:1px solid var(--line); }
-  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); } .muted { color:var(--muted); }
-  button { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:6px;
-           padding:3px 9px; cursor:pointer; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
-  form { display:grid; grid-template-columns: 2fr 1fr 1fr 1fr auto; gap:8px; }
-  input, select { font:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); min-width:0; }
-  pre { white-space:pre-wrap; word-break:break-word; background:var(--bg); padding:10px; border-radius:6px; max-height:420px; overflow:auto; font-size:12px; }
-  .add { color:var(--ok); } .del { color:var(--bad); }
-  #msg { margin-left:auto; color:var(--muted); }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } form { grid-template-columns: 1fr; } }
-</style>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FusionOpen · Coordinator</title>
+<link rel="stylesheet" href="/dashboard.css">
 </head>
 <body>
-<header><h1>FusionOpen</h1><span id="orch"></span><span id="msg"></span></header>
-<main>
-  <section class="wide">
-    <h2>New task</h2>
-    <form id="task">
-      <input name="task" placeholder="Fix the flaky login test" required>
-      <select name="project"></select>
-      <select name="effort"><option value="">effort: default</option><option>standard</option><option>high</option><option>max</option></select>
-      <input name="workers" placeholder="workers (optional): claude,codex">
-      <button class="primary">Run</button>
-    </form>
-  </section>
-  <section class="wide"><h2>Inbox</h2><div id="inbox"></div></section>
-  <section><h2>Workers</h2><div id="workers"></div></section>
-  <section><h2>Schedules</h2><div id="schedules"></div>
-    <form id="sched" style="margin-top:10px; grid-template-columns: 1fr 2fr 1fr auto;">
-      <input name="cron" placeholder="0 2 * * *" required>
-      <input name="task" placeholder="Update dependencies and fix what breaks" required>
-      <select name="project"></select>
-      <button>Add</button>
-    </form>
-  </section>
-  <section class="wide"><h2>Recent runs</h2><div id="runs"></div></section>
-  <section class="wide" id="detail" hidden><h2>Run <span id="detail-id"></span></h2><div id="detail-body"></div></section>
-  <section class="wide"><h2>Audit</h2><div id="audit"></div></section>
+<header>
+  <div class="wrap bar">
+    <strong class="brand"><span class="logo"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none"><path d="M8 6h10v10M6 8v10h10"/><rect x="2" y="2" width="8" height="8" rx="2"/><rect x="14" y="14" width="8" height="8" rx="2"/></svg></span>FusionOpen</strong>
+    <nav aria-label="Workspace">
+      <button data-page="goals">Objectives</button>
+      <button data-page="queue">Queue <span id="count"></span></button>
+      <button data-page="network">Network</button>
+      <button data-page="history">Activity</button>
+    </nav>
+    <span id="service" class="pill">Connecting</span>
+  </div>
+</header>
+<main class="wrap">
+  <div id="notice" role="status" hidden></div>
+  <div id="goals" class="page">
+    <div class="section-head"><div><h1>Objectives</h1><p>Set the goal, choose the team and decide where work should stop.</p></div>
+      <button class="primary" id="new">+ New objective</button></div>
+    <div class="columns">
+      <div>
+        <section id="wizard" hidden>
+          <div class="between"><strong id="setup-title">New objective</strong><button class="plain" id="close-setup" type="button">Close</button></div>
+          <div id="steps" class="steps"></div>
+          <form id="setup">
+            <fieldset>
+              <h2>What should keep improving?</h2>
+              <p>Set one goal for this project, or <button type="button" class="link" id="map-only">map what you have first</button>.</p>
+              <label>Objective<input name="goal" maxlength="2000" required placeholder="Make the first level playable with a controller"></label>
+              <label>Project<select name="project" required></select></label>
+              <div id="project-help" class="hint"></div>
+              <label>How will you know it works?<textarea name="criteria" maxlength="2000" rows="3" required placeholder="A player can move, jump and restart the level using only a controller."></textarea></label>
+            </fieldset>
+            <fieldset hidden>
+              <h2>What can continue while you’re away?</h2>
+              <p>The queue lives on this computer. Approved tasks can run while chat is closed. If the computer goes offline, the queue waits.</p>
+              <label>Milestones, one task per line<textarea name="tasks" required rows="5" placeholder="Add controller movement&#10;Add a jump action&#10;Cover level restart with a regression test"></textarea></label>
+              <label>Approval policy<select name="mode"><option value="supervised">Review and merge after each step</option><option value="batch">Continue through tested steps, then review together</option></select></label>
+              <div class="pair"><label>Steps per review<input type="number" value="1" name="budget" min="1" max="50" required disabled></label>
+                <label>Priority<select name="priority"><option value="0">Normal</option><option value="5">High</option><option value="-5">Low</option></select></label></div>
+              <p class="hint">A failed check stops progress. Only approved milestones can run. A lead can suggest another step after the last merge.</p>
+            </fieldset>
+            <fieldset hidden>
+              <h2>Who should work on it?</h2>
+              <p>Only enabled workers allowed for this project appear here. Selected workers may send project data to their providers.</p>
+              <label>Implementation lead<select name="lead" required></select></label>
+              <label>Rescue worker<select name="partner"></select></label>
+              <small>After two different edits fail the same check, the rescue worker gets one attempt on the saved draft. The lead returns on the next milestone.</small>
+              <label>Independent reviewer<select name="reviewer"></select></label>
+              <small>A selected reviewer must return LGTM for the change to advance.</small>
+              <label>After the last merge<select name="planner"></select></label>
+              <small>Optional. Send the goal, criteria and completed milestones to one API worker for a suggestion. Provider charges may apply. New work needs approval.</small>
+              <p id="route-help" class="hint"></p>
+            </fieldset>
+            <fieldset hidden>
+              <h2>Review the route</h2>
+              <div id="summary"></div>
+              <p class="hint">Saving creates a draft. Start it separately to authorize isolated Git edits and the project check. You control every merge.</p>
+            </fieldset>
+            <div class="between foot"><button id="back" type="button">← Back</button><button class="primary" id="next" type="submit">Continue →</button></div>
+          </form>
+        </section>
+        <div id="objective-list"></div>
+      </div>
+      <aside><section><div class="between"><h2>Your network</h2><button class="small" data-add>+ Add</button></div><div id="map"></div>
+        <button class="link" id="manage">Manage network →</button></section></aside>
+    </div>
+  </div>
+  <div id="queue" class="page" hidden>
+    <div class="section-head"><div><h1>Task queue</h1><p>Pausing stops new assignments. Active workers can finish.</p></div><button id="dispatch"></button></div>
+    <section><h2>One-off task</h2>
+      <form id="task" class="inline">
+        <input name="task" aria-label="Task" placeholder="Fix the flaky login test" required>
+        <select name="project" aria-label="Project"></select>
+        <select name="effort" aria-label="Effort"><option value="">Default effort</option><option>standard</option><option>high</option><option>max</option></select>
+        <input name="workers" aria-label="Workers" placeholder="Workers, optional">
+        <button class="primary">Queue task</button>
+      </form><small>One-off tasks use existing project policies, including any enabled auto-merge rules.</small>
+    </section>
+    <section><h2>Assignments</h2><div id="jobs"></div></section>
+    <section><h2>Review inbox</h2><div id="inbox"></div></section>
+    <section><h2>Schedules</h2><div id="schedules"></div>
+      <form id="sched" class="inline"><input name="cron" aria-label="Cron schedule" placeholder="0 2 * * *" required>
+        <input name="task" aria-label="Scheduled task" placeholder="Update dependencies" required>
+        <select name="project" aria-label="Project" required></select><button>Add schedule</button></form>
+    </section>
+  </div>
+  <div id="network" class="page" hidden>
+    <div class="section-head"><div><h1>Network map</h1><p>Group computers, pools, storage and sidekicks by what they contribute.</p></div><button class="primary" data-add>+ Add resource</button></div>
+    <div class="columns"><section><div class="between"><h2>Resources</h2><input type="search" id="filter" placeholder="Filter by name or role" aria-label="Filter resources"></div><div id="fullmap"></div></section>
+      <aside><section><h2>Access &amp; connections</h2><p>Mapped devices are inventory only. Adding a label never grants file access, connects a remote service or reserves a GPU.</p>
+        <p>Configured workers come from <code>config.yaml</code>. Check sign-in and model access on the coordinator with <code>fo doctor</code>.</p>
+        <h3>Register a Git project</h3><pre>fo project add ./my-app --name demo --test "pytest -q"</pre><small>Use your own folder and check command. Registered commands run locally.</small></section></aside></div>
+    <section><h2>Configured workers</h2><div id="workers"></div></section>
+  </div>
+  <div id="history" class="page" hidden>
+    <div class="section-head"><div><h1>Activity</h1><p>Inspect saved runs, evidence and coordinator events.</p></div></div>
+    <section><h2>Recent runs</h2><div id="runs"></div></section>
+    <section><h2>Audit log</h2><div id="audit"></div></section>
+  </div>
 </main>
-<script>
-const TOKEN = "__TOKEN__";
-const $ = s => document.querySelector(s);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const status = s => `<span class="pill ${{ready:"warn",blocked:"bad",failed:"bad",merged:"ok",answered:"ok",running:"muted"}[s]||""}">${esc(s)}</span>`;
-async function post(path, body) {
-  const r = await fetch(path, {method:"POST", headers:{"content-type":"application/json","x-fusionopen-token":TOKEN}, body:JSON.stringify(body)});
-  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
-}
-function flash(t) { $("#msg").textContent = t; setTimeout(() => { if ($("#msg").textContent === t) $("#msg").textContent = ""; }, 6000); }
-function table(rows, cols) {
-  if (!rows.length) return '<p class="muted">Nothing here.</p>';
-  return `<table><tr>${cols.map(c => `<th>${c[0]}</th>`).join("")}</tr>` +
-    rows.map(r => `<tr>${cols.map(c => `<td>${c[1](r)}</td>`).join("")}</tr>`).join("") + "</table>";
-}
-async function refresh() {
-  const s = await (await fetch("/api/state")).json();
-  $("#orch").textContent = "orchestrator: " + (s.orchestrator.kind || "rules") + (s.orchestrator.model ? " (" + s.orchestrator.model + ")" : "");
-  for (const sel of document.querySelectorAll('select[name=project]')) {
-    const cur = sel.value;
-    sel.innerHTML = '<option value="">no project (ask only)</option>' + s.projects.map(p => `<option ${p.name===cur?"selected":""}>${esc(p.name)}</option>`).join("");
-  }
-  $("#inbox").innerHTML = table(s.inbox, [
-    ["Run", r => `<a href="#" onclick="show('${r.id}');return false">${esc(r.id)}</a>`],
-    ["Status", r => status(r.status)], ["Project", r => esc(r.project)], ["By", r => esc(r.winner)],
-    ["Task", r => esc(r.task)],
-    ["", r => `<button onclick="show('${r.id}')">Diff</button> <button class="primary" onclick="accept('${r.id}', ${r.status==="blocked"})">Merge</button> <button onclick="discard('${r.id}')">Discard</button>`]]);
-  $("#workers").innerHTML = table(s.workers, [
-    ["Worker", w => esc(w.name)], ["Type", w => esc(w.type) + (w.transport === "acp" ? " (ACP)" : "") + " · " + esc(w.tier)], ["Uses", w => esc(w.detail)],
-    ["State", w => !w.enabled ? '<span class="muted">off</span>' : w.cooling ? '<span class="warn">cooling down</span>' :
-      (w.installed === false ? '<span class="bad">not installed</span>' : '<span class="ok">ready</span>')]]);
-  $("#schedules").innerHTML = table(s.schedules, [
-    ["Cron", i => `<code>${esc(i.cron)}</code>`], ["Project", i => esc(i.project)], ["Task", i => esc(i.task)],
-    ["", i => `<button onclick="unsched('${i.id}')">Remove</button>`]]);
-  $("#runs").innerHTML = table(s.runs, [
-    ["Run", r => `<a href="#" onclick="show('${r.id}');return false">${esc(r.id)}</a>`], ["Status", r => status(r.status)],
-    ["Project", r => esc(r.project)], ["Pattern", r => esc(r.pattern)], ["By", r => esc(r.winner || "")], ["Task", r => esc(r.task)]]);
-  $("#audit").innerHTML = table(s.audit.slice().reverse(), [
-    ["Time", a => esc(a.ts)], ["Event", a => esc(a.event)],
-    ["Detail", a => `<span class="muted">${esc(JSON.stringify(Object.fromEntries(Object.entries(a).filter(([k]) => k!=="ts"&&k!=="event"))).slice(0,180))}</span>`]]);
-}
-async function show(id) {
-  const r = await (await fetch("/api/run/" + id)).json();
-  $("#detail").hidden = false; $("#detail-id").textContent = id;
-  let html = `<p>${status(r.status)} ${esc(r.pattern)} via ${esc(r.orchestrator)} · ${esc(r.task)}</p>`;
-  html += table(r.attempts || [], [["Worker", a => esc(a.worker)], ["Role", a => esc(a.role)],
-    ["Result", a => a.ok ? '<span class="ok">ok</span>' : '<span class="bad">failed</span>'], ["Verdict", a => esc(a.verdict || "")]]);
-  html += `<h2 style="margin-top:12px">Summary</h2><pre>${esc(r.summary)}</pre>`;
-  if (r.branch) {
-    const d = await (await fetch("/api/diff/" + id)).json();
-    html += `<h2>Diff (${esc(r.branch)})</h2><pre>` + esc(d.diff || d.error).split("\n").map(l =>
-      l.startsWith("+") && !l.startsWith("+++") ? `<span class="add">${l}</span>` : l.startsWith("-") && !l.startsWith("---") ? `<span class="del">${l}</span>` : l).join("\n") + "</pre>";
-  }
-  $("#detail-body").innerHTML = html; $("#detail").scrollIntoView({behavior:"smooth"});
-}
-async function accept(id, blocked) {
-  if (blocked && !confirm("This run was blocked by a hard floor. Merge anyway?")) return;
-  try { await post("/api/accept", {run_id:id, force:blocked}); flash("Merged " + id); } catch (e) { flash(e.message); }
-  refresh();
-}
-async function discard(id) { try { await post("/api/discard", {run_id:id}); flash("Discarded " + id); } catch (e) { flash(e.message); } refresh(); }
-async function unsched(id) { await post("/api/schedule/remove", {id}); refresh(); }
-$("#task").onsubmit = async e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
-  try { const r = await post("/api/task", f); flash(`Started: ${r.plan.pattern} via ${r.plan.workers.join(" → ")}`); e.target.task.value = ""; }
-  catch (err) { flash(err.message); } setTimeout(refresh, 800); };
-$("#sched").onsubmit = async e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
-  try { await post("/api/schedule", f); e.target.reset(); } catch (err) { flash(err.message); } refresh(); };
-refresh(); setInterval(refresh, 4000);
-</script>
+<dialog id="editor"><form id="resource">
+  <div class="between"><h2 id="resource-heading">Add resource</h2><button type="button" data-close>Close</button></div>
+  <input name="id" type="hidden">
+  <label>Name<input name="name" maxlength="100" required placeholder="Build workstation"></label>
+  <label>Group under<select name="parent"></select></label>
+  <h3>What can it contribute?</h3><div id="roles"></div>
+  <label>Notes<textarea name="notes" maxlength="500" rows="3" placeholder="Purpose and constraints only. Leave out credentials."></textarea></label>
+  <p>Inventory only. Nothing connects or runs.</p>
+  <div class="between foot"><button type="button" id="remove-resource">Remove</button><button class="primary">Save resource</button></div>
+  <p id="resource-error" role="alert" class="bad"></p>
+</form></dialog>
+<dialog id="details"><div class="between"><h2 id="detail-title"></h2><button data-close>Close</button></div><div id="detail-body"></div></dialog>
+<script>const TOKEN="__TOKEN__";</script>
+<script src="/dashboard.js"></script>
 </body>
 </html>

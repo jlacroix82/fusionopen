@@ -142,10 +142,29 @@ def _expire(con):
                 (time.time() - STALE,))
 
 
+def _expire_windows(con):
+    rows = con.execute("""select j.*,c.initial from jobs j join continuations c on c.objective=j.objective
+                         where j.state='queued' and c.state='active' and c.deadline<=?""", (time.time(),)).fetchall()
+    for j in rows:
+        oid = j["objective"]
+        con.execute("update jobs set state='cancelled',note='Time limit reached' where id=?", (j["id"],))
+        con.execute("update continuations set state='stopped',reason='time limit' where objective=?", (oid,))
+        if j["step"] >= j["initial"]:
+            # A generated step whose approval window elapsed must not become a normal milestone.
+            steps = json.loads(con.execute("select steps from objectives where id=?", (oid,)).fetchone()[0])
+            con.execute("update objectives set steps=? where id=?", (json.dumps(steps[:j["step"]]), oid))
+        if j["step"]:
+            con.execute("""update runs set status='ready' where status='checkpoint' and id in
+                           (select id from jobs where objective=? and step=? and revision=?)""",
+                        (oid, j["step"]-1, j["parent"]))
+        con.execute("update objectives set state=? where id=?", ("review" if j["step"] else "draft", oid))
+
+
 def claim(job_id=None):
     """Serialize across processes. An overdue heartbeat still holds every reservation."""
     with ledger.db(write=True) as con:
         _expire(con)
+        _expire_windows(con)
         if _paused(con):
             return None
         busy, paths = set(), set()
@@ -197,6 +216,8 @@ def retire(job_id):
 
 
 def _hold(con, job):
+    con.execute("update continuations set state='stopped',reason='assignment held' where objective=? and state='active'",
+                (job["objective"],))
     state = "complete" if job["step"] is None else "attention"
     con.execute("update objectives set state=? where id=?", (state, job["objective"]))
 
@@ -269,7 +290,9 @@ class Runner(threading.Thread):
         self.stop_event = threading.Event()
 
     def run(self):
+        from . import briefing
         active = []
+        next_digest = 0
         while not self.stop_event.is_set():
             active = [t for t in active if t.is_alive()]
             try:
@@ -279,4 +302,10 @@ class Runner(threading.Thread):
                     active.append(t)
             except Exception as exc:
                 audit.log("dispatch_error", error=str(exc))
+            if time.monotonic() >= next_digest:
+                next_digest = time.monotonic() + 60
+                try:
+                    briefing.daily()
+                except Exception as exc:
+                    audit.log("briefing_error", error=type(exc).__name__)
             self.stop_event.wait(1)

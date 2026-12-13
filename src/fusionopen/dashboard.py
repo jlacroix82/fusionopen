@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import json
 import secrets
+import shutil
+import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
-from . import audit, config, coordinator, engine, inventory, ledger, objectives, schedule, team, worktree
+from . import (artifacts, audit, briefing, config, coordinator, engine, fleet, inventory,
+               ledger, objectives, schedule, team, worktree)
 from .adapters import cli_agent
 
 TOKEN = secrets.token_urlsafe(24)
@@ -35,6 +38,8 @@ def state() -> dict:
                       "workers": list(cfg.enabled_workers(p))} for p in cfg.projects.values()],
         "queue": coordinator.snapshot(),
         "team": team.snapshot(),
+        "storage": artifacts.status(),
+        "artifacts": artifacts.listing(),
         "endpoint": json.loads(ledger.kv_get("worker_endpoint") or "null"),
         "objectives": objectives.listing(),
         "resources": inventory.listing(),
@@ -85,6 +90,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, data, "text/css" if path.endswith("css") else "text/javascript")
             if path == "/api/state":
                 return self._send(200, state())
+            if path == "/api/briefing":
+                return self._send(200, {"live": briefing.report(), "daily": briefing.latest()})
             if path.startswith("/api/team/request/"):
                 return self._send(200, team.read(path.rsplit("/", 1)[1]))
             if path.startswith("/api/handoff/"):
@@ -102,6 +109,31 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(500, {"error": f"{type(e).__name__}: {e}"})
 
     def do_POST(self):
+        if self.path == "/api/export" and self.headers.get_content_type() == "application/x-www-form-urlencoded":
+            try:
+                n = int(self.headers.get("content-length") or 0)
+                if not 0 < n < 1024:
+                    raise ValueError("invalid download form")
+                fields = parse_qs(self.rfile.read(n).decode())
+                if fields.get("token") != [TOKEN]:
+                    return self._send(403, {"error": "bad token"})
+                row = artifacts.export(fields["id"][0])
+                if row["kind"] == "source":
+                    raise ValueError("source snapshots are private")
+                with ledger.db() as db:
+                    path = artifacts._blob(artifacts._root(db), row["digest"])
+                stream = path.open("rb")
+            except (ValueError, OSError, KeyError) as exc:
+                return self._send(400, {"error": str(exc)})
+            with stream:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(row["size"]))
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(row["name"], safe=""))
+                self.end_headers()
+                shutil.copyfileobj(stream, self.wfile)
+            return
         if self.headers.get("x-fusionopen-token") != TOKEN:
             return self._send(403, {"error": "bad token"})
         path = urlparse(self.path).path
@@ -113,6 +145,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError("expected an object")
             cfg = config.load()
+            if path == "/api/team/pool":
+                fleet.set_pool(**body)
+                return self._send(200, {"ok": True})
             if path == "/api/team/draft":
                 return self._send(200, {"id": team.draft(**body)})
             if path == "/api/team/brief":
@@ -127,7 +162,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/objective":
                 return self._send(200, {"id": objectives.create(**body)})
             if path == "/api/objective/start":
-                return self._send(200, {"id": objectives.start(body["id"])})
+                return self._send(200, {"id": objectives.start(body["id"], body.get("extra_steps", 0),
+                                                               body.get("minutes", 60))})
             if path == "/api/objective/pause":
                 objectives.pause(body["id"], body["paused"])
                 return self._send(200, {"ok": True})
@@ -158,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/schedule/remove":
                 return self._send(200, {"removed": schedule.remove(body["id"])})
             return self._send(404, {"error": "not found"})
-        except (RuntimeError, ValueError, KeyError, TypeError, AttributeError) as e:
+        except (RuntimeError, ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as e:
             return self._send(400, {"error": str(e)})
 
 

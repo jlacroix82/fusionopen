@@ -203,7 +203,7 @@ def cmd_objective(a):
     elif not a.id:
         raise ValueError("provide an objective id")
     elif a.action == "start":
-        print(objectives.start(a.id))
+        print(objectives.start(a.id, a.extra_steps, a.minutes))
     elif a.action == "handoff":
         for filename, body in objectives.handoff(a.id).items():
             print(f"\n--- {filename} ---\n{body}")
@@ -416,7 +416,9 @@ def main(argv=None):
     s.add_argument("--step", action="append", help="one milestone, repeat in order")
     s.add_argument("--lead")
     s.add_argument("--partner")
-    s.add_argument("--planner", help="opt in to one API suggestion after the last merge")
+    s.add_argument("--planner", help="API planner for suggestions or owner-authorized continuation")
+    s.add_argument("--extra-steps", type=int, default=0, help="start only: authorize generated milestones inside batch budget")
+    s.add_argument("--minutes", type=int, default=60, help="dispatch window for generated batches")
     s.add_argument("--reviewer")
     s.add_argument("--mode", choices=["supervised", "batch"], default="supervised")
     s.add_argument("--budget", type=int, default=1)

@@ -80,6 +80,22 @@ create table if not exists team_events (
   seq integer primary key autoincrement, project text not null, subject text not null,
   kind text not null, created real not null
 );
+create table if not exists device_specs (device text primary key, spec text not null);
+create table if not exists handoff_specs (request text primary key, spec text not null);
+create table if not exists pools (
+  name text primary key, capacity integer not null, reserved integer not null
+);
+create table if not exists artifacts (
+  id text primary key, project text not null, kind text not null, name text not null,
+  digest text not null, size integer not null, revision text, request text, turn text, created real not null
+);
+create index if not exists artifact_project on artifacts(project,created desc);
+create unique index if not exists turn_output on artifacts(turn) where turn is not null;
+create table if not exists continuations (
+  objective text primary key, deadline real not null, initial integer not null,
+  maximum integer not null, state text not null, reason text not null
+);
+create table if not exists briefings (day text primary key, created real not null, report text not null);
 """
 
 

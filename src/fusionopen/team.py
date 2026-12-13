@@ -12,7 +12,7 @@ import secrets
 import time
 import uuid
 
-from . import config, coordinator, ledger, worktree
+from . import artifacts, config, coordinator, fleet, ledger, worktree
 
 PAIR_SECONDS = 600
 LEASE_SECONDS = 90
@@ -102,13 +102,14 @@ def brief(project, query="", limit=8):
                     "where project=? order by updated desc limit 10", (project,))]}
 
 
-def enroll(name, project, capabilities, token):
+def enroll(name, project, capabilities, token, spec=None):
     """The worker generates and keeps its credential. The owner confirms a separate short code."""
     name = _text(name, 80)
     project = _text(project, 120)
     if not isinstance(capabilities, list) or not 1 <= len(capabilities) <= 16:
         raise ValueError("provide 1–16 capabilities")
     tags = sorted({_tag(c) for c in capabilities})
+    details = fleet.spec(**(spec or {}))
     if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}", token):
         raise PermissionError("invalid credential")
     did, code, now = _id("device"), secrets.token_hex(5).upper(), time.time()
@@ -121,6 +122,8 @@ def enroll(name, project, capabilities, token):
         db.execute("""insert into devices(id,name,project,capabilities,secret_hash,code_hash,created,state)
                       values(?,?,?,?,?,?,?,'pending')""",
                    (did, name, project, json.dumps(tags), digest(token), digest(code), now))
+        db.execute("delete from device_specs where device not in (select id from devices)")
+        db.execute("insert into device_specs values(?,?)", (did, json.dumps(details)))
     return {"id": did, "code": code, "expires": now + PAIR_SECONDS}
 
 
@@ -128,7 +131,7 @@ def _device(db, did):
     row = db.execute(f"select {DEVICE_FIELDS} from devices where id=?", (did,)).fetchone()
     if not row:
         raise ValueError("unknown device")
-    return dict(row) | {"capabilities": json.loads(row["capabilities"])}
+    return dict(row) | {"capabilities": json.loads(row["capabilities"]), "spec": fleet.get(db, did, device=True)}
 
 
 def approve(did, code):
@@ -183,6 +186,7 @@ def _expire(db, device=None):
             _transition(db, r, "uncertain")
             status = "uncertain"
         db.execute("update remote_turns set state=?,finished=? where id=?", (status, now, turn["id"]))
+        artifacts.discard_partial(db, turn["id"])
 
 
 def revoke(did):
@@ -194,12 +198,20 @@ def revoke(did):
 
 
 def _insert(db, *, project, capability, need, criteria, revision, target=None, objective=None,
-            parent=None, depth=0, key=None, request_hash=None):
+            parent=None, depth=0, key=None, request_hash=None, requirements=None):
     rid, now = _id("request"), time.time()
+    spec = fleet.requirements(**(requirements or {}))
+    if spec["return_mb"] or spec["asset"]:
+        if capability != "sync-check":
+            raise ValueError("file exchange requires sync-check")
+        if spec["asset"] and artifacts.lookup(db, spec["asset"], project)["kind"] == "source":
+            raise ValueError("source snapshots are private to their original handoff")
+    if capability == "sync-check" and not revision:
+        raise ValueError("sync-check requires a Git revision")
     if target:
         device = _device(db, target)
         if (device["state"] != "approved" or device["project"] != project
-                or capability not in device["capabilities"]):
+                or not fleet.compatible(device, spec, capability)):
             raise ValueError("target lacks this project or capability")
     if objective and not db.execute("select 1 from objectives where id=? and project=?",
                                     (objective, project)).fetchone():
@@ -208,16 +220,21 @@ def _insert(db, *, project, capability, need, criteria, revision, target=None, o
                   target,objective,parent,depth,created,updated,state) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft')""",
                (rid, key, request_hash, project, _tag(capability), _text(need), _text(criteria), revision,
                 target, objective, parent, depth, now, now))
+    db.execute("insert into handoff_specs values(?,?)", (rid, json.dumps(spec)))
     _event(db, project, rid, "handoff.draft")
     return rid
 
 
-def draft(project, capability, need, criteria, *, target=None, objective=None, request_key=None, run_id=None):
+def draft(project, capability, need, criteria, *, target=None, objective=None, request_key=None, run_id=None,
+          requirements=None):
     p = _project(project)
     if request_key is not None:
         request_key = _text(request_key, 200)
-    fingerprint = digest(json.dumps([project, capability, _text(need), _text(criteria),
-                                     target or None, objective or None, run_id or None]))
+    normalized = fleet.requirements(**(requirements or {}))
+    signature = [project, capability, _text(need), _text(criteria), target or None, objective or None, run_id or None]
+    if normalized != fleet.requirements():
+        signature.append(normalized)
+    fingerprint = digest(json.dumps(signature, sort_keys=True))
     with ledger.db(write=True) as db:
         if request_key:
             prior = db.execute("select * from handoffs where request_key=?", (request_key,)).fetchone()
@@ -228,14 +245,19 @@ def draft(project, capability, need, criteria, *, target=None, objective=None, r
         if run_id:
             row = db.execute("select revision from jobs where id=? and project=? and state='done'",
                              (run_id, project)).fetchone()
-            if not row or not row["revision"]:
-                raise ValueError("a saved objective checkpoint is required")
-            revision = worktree.revision(p, row["revision"])
+            if row and row["revision"]:
+                revision = worktree.revision(p, row["revision"])
+            else:
+                ready = db.execute("select branch from runs where id=? and project=? and status='ready'",
+                                   (run_id, project)).fetchone()
+                if not ready or not ready["branch"] or not ready["branch"].startswith("fo/"):
+                    raise ValueError("a saved checkpoint or ready branch in this project is required")
+                revision = worktree.revision(p, ready["branch"])
         else:
             revision = worktree.revision(p) if p.isolation == "worktree" else None
         return _insert(db, project=project, capability=capability, need=need, criteria=criteria,
                        revision=revision, target=target or None, objective=objective or None, key=request_key,
-                       request_hash=fingerprint)
+                       request_hash=fingerprint, requirements=requirements)
 
 
 def read(rid):
@@ -244,6 +266,8 @@ def read(rid):
         r = _request(db, rid)
         r.pop("request_key")
         r.pop("request_hash")
+        r["requirements"] = fleet.get(db, rid)
+        r["files"] = [dict(x) for x in db.execute("select * from artifacts where request=?", (rid,))]
         r["turns"] = [dict(t) for t in db.execute(
             "select id,device,state,reserved,launched,finished,report from remote_turns where request=? "
             "order by reserved", (rid,))]
@@ -252,12 +276,27 @@ def read(rid):
 
 def decide(rid, action, answer="", note_id=None):
     """Local owner transitions. A reviewed child can resume only the worker that asked."""
+    prepared = None
+    if action == "release":
+        with ledger.db() as db:
+            preview = _request(db, rid)
+        if preview["state"] == "draft" and preview["capability"] == "sync-check":
+            prepared = artifacts.prepare_source(preview)
     with ledger.db(write=True) as db:
         _expire(db)
         r = _request(db, rid)
         state = r["state"]
         if state == "draft" and action == "release":
             _project(r["project"])
+            spec = fleet.get(db, rid)
+            if spec["pool"] and not any(p["name"] == spec["pool"] and p["capacity"] >= spec["units"]
+                                        for p in fleet.pools(db)):
+                raise ValueError("configure a pool with enough total capacity first")
+            if r["capability"] == "sync-check":
+                if not prepared or preview["updated"] != r["updated"]:
+                    raise ValueError("draft changed, refresh and review again")
+                spec["source"] = artifacts.attach_source(db, r, prepared)
+                db.execute("update handoff_specs set spec=? where request=?", (json.dumps(spec), rid))
             note = None
             if note_id:
                 row = db.execute("""select id,summary,technical,source from project_notes
@@ -273,6 +312,10 @@ def decide(rid, action, answer="", note_id=None):
             _transition(db, r, "queued", turn=None)
         elif state in ("held", "uncertain", "needs_input", "queued") and action == "confirm-reroute":
             # Require fresh release before widening access. Never forward an answer or shared note.
+            spec = fleet.get(db, rid)
+            spec.pop("source", None)
+            spec["asset"] = None
+            db.execute("update handoff_specs set spec=? where request=?", (json.dumps(spec), rid))
             _transition(db, r, "draft", turn=None, target=None, resume_device=None, question=None,
                         answer=None, context=None, evidence=None)
         elif (state == "review" and action == "accept") or (
@@ -310,7 +353,9 @@ def _reserve(db, device):
         and (target is null or target=?) and (resume_device is null or resume_device=?)
         order by updated,id""", (device["project"], did, did))
     for r in rows:
-        if r["capability"] not in device["capabilities"] or _blocked(db, r):
+        spec = fleet.get(db, r["id"])
+        if (not fleet.compatible(device, spec, r["capability"]) or _blocked(db, r)
+                or not fleet.room(db, spec)):
             continue
         count = db.execute("select count(*) from remote_turns where request=? and launched is not null",
                            (r["id"],)).fetchone()[0]
@@ -324,6 +369,9 @@ def _reserve(db, device):
         task = {k: r[k] for k in ("id", "project", "capability", "need", "criteria", "revision",
                                    "question", "answer", "parent", "depth")}
         task["memory"] = json.loads(r["context"]) if r["context"] else None
+        task["requirements"] = spec
+        task["files"] = {k: artifacts.lookup(db, spec[k], r["project"]) for k in ("source", "asset")
+                         if spec.get(k)}
         return {"state": "reserved", "turn": turn, "lease": lease, "task": task}
     return {"state": "idle"}
 
@@ -340,6 +388,12 @@ def _finish(db, d, r, turn, report, receipt):
             if evidence != proof(r, turn["id"]):
                 raise ValueError("incorrect round-trip receipt")
             db.execute("update devices set verified=? where id=?", (time.time(), d["id"]))
+        if outcome == "done" and r["capability"] == "sync-check":
+            if r["revision"] not in evidence:
+                raise ValueError("report must identify the approved revision")
+            if fleet.get(db, r["id"])["return_mb"] and not db.execute(
+                    "select 1 from artifacts where turn=? and revision=?", (turn["id"], r["revision"])).fetchone():
+                raise ValueError("expected a verified result file for this turn")
         _transition(db, r, "review" if outcome == "done" else "held", evidence=evidence)
     elif outcome == "needs_input":
         _transition(db, r, "needs_input", question=_text(report.get("question")), answer=None,
@@ -352,11 +406,12 @@ def _finish(db, d, r, turn, report, receipt):
                     resume_device=d["id"], evidence=evidence)
     else:
         raise ValueError("invalid outcome, missing evidence or delegation limit reached")
+    artifacts.discard_partial(db, turn["id"])
     db.execute("update remote_turns set state=?,finished=?,receipt=?,report=? where id=?",
                (outcome, time.time(), receipt, json.dumps(report), turn["id"]))
 
 
-def exchange(token, op, *, turn=None, lease=None, report=None):
+def exchange(token, op, *, turn=None, lease=None, report=None, **payload):
     """Only authenticated devices can reserve, launch, renew or finish their own turn."""
     with ledger.db(write=True) as db:
         d = _auth(db, token)
@@ -380,6 +435,13 @@ def exchange(token, op, *, turn=None, lease=None, report=None):
                 return {"state": "received"}
         if r["turn"] != turn or t["state"] not in ("reserved", "running"):
             return {"state": "expired"}
+        if t["state"] == "running" and op in ("chunk", "upload"):
+            if r["capability"] != "sync-check":
+                raise PermissionError("no transfer permission")
+            spec = fleet.get(db, r["id"])
+            if op == "chunk":
+                return artifacts.chunk(db, r, spec, **payload)
+            return artifacts.upload(db, r, spec, turn, **payload)
         now = time.time()
         if op == "launch" and t["state"] == "reserved":
             if _blocked(db, r):
@@ -407,6 +469,7 @@ def snapshot():
                 or (state='pending' and created>?) order by created desc""", (now - PAIR_SECONDS,)):
             d = dict(row)
             d["capabilities"] = json.loads(d["capabilities"])
+            d["spec"] = fleet.get(db, d["id"], device=True)
             d["online"] = bool(d["last_seen"] and now - d["last_seen"] < LEASE_SECONDS)
             usage = db.execute("""select count(launched) as turns,
                 sum(case when launched is not null then coalesce(finished,?)-launched else 0 end) as seconds,
@@ -420,6 +483,17 @@ def snapshot():
             from handoffs where state in ('complete','declined') order by updated desc limit 20""")]
         notes = [dict(row) for row in db.execute(
             "select * from project_notes where state='proposed' order by created desc")]
-        return {"devices": devices, "requests": tasks, "recent": recent, "proposals": notes,
+        for task in tasks:
+            req = task["requirements"] = fleet.get(db, task["id"])
+            if task["state"] == "queued":
+                matches = [d for d in devices if d["project"] == task["project"] and d["state"] == "approved"
+                           and (task["resume_device"] or task["target"] or d["id"]) == d["id"]
+                           and fleet.compatible(d, req, task["capability"])]
+                task["waiting_for"] = ("dispatch resumed" if _blocked(db, task) else
+                                       "pool capacity" if not fleet.room(db, req) else
+                                       "matching device" if not matches else
+                                       "free online worker" if not any(d["online"] and not d["active"] for d in matches)
+                                       else "worker poll")
+        return {"devices": devices, "requests": tasks, "recent": recent, "proposals": notes, "pools": fleet.pools(db),
                 "paused": coordinator._paused(db),
                 "cursor": db.execute("select coalesce(max(seq),0) from team_events").fetchone()[0]}

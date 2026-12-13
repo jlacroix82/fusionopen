@@ -264,3 +264,61 @@ def test_old_ledger_can_be_opened_without_losing_history(fo_home):
         con.execute("insert into runs(id,project,status) values ('past','old','merged')")
     assert not queue.snapshot()["jobs"] and not objectives.listing()
     assert ledger.get_run("past")["status"] == "merged"
+
+
+def planned_batch(fo_home, monkeypatch, steps=None):
+    import yaml
+    from fusionopen.adapters import api_model, Result
+
+    path = fo_home / "config.yaml"
+    raw = yaml.safe_load(path.read_text())
+    raw["workers"]["planner"] = {"type": "api", "provider": "local", "model": "local"}
+    path.write_text(yaml.safe_dump(raw))
+    calls = []
+
+    def answer(cfg, worker, prompt, **kwargs):
+        calls.append(prompt)
+        return Result("planner", True, '{"step":"Add a regression test"}')
+
+    monkeypatch.setattr(api_model, "complete", answer)
+    return create(planner="planner", steps=steps or ["First"], budget=3), calls
+
+
+def test_generated_milestones_are_capped_reviewable_and_never_merge(lab, fo_home, monkeypatch):
+    oid, calls = planned_batch(fo_home, monkeypatch)
+    with pytest.raises(ValueError):
+        objectives.start(oid, extra_steps=3)
+    base = worktree.revision(lab.projects["demo"])
+    objectives.start(oid, extra_steps=1, minutes=30)
+    assert queue.perform(queue.claim()).status == "checkpoint"
+    assert len(calls) == 1 and "app.txt" not in calls[0]
+    second = queue.claim()
+    assert second["task"] == "Add a regression test"
+    out = queue.perform(second)
+    assert out.status == "ready" and worktree.revision(lab.projects["demo"]) == base
+    assert not queue.claim() and len(calls) == 1
+    assert objectives.listing()[0]["continuation"]["reason"] == "step limit"
+    engine.accept(config.load(), second["id"])
+    assert not queue.claim() and objectives.listing()[0]["state"] == "complete"
+
+
+def test_deadline_returns_last_verified_candidate(lab, fo_home, monkeypatch):
+    oid, calls = planned_batch(fo_home, monkeypatch)
+    first = objectives.start(oid, extra_steps=2)
+    queue.perform(queue.claim())
+    with ledger.db(write=True) as db:
+        db.execute("update continuations set deadline=0")
+    assert not queue.claim()
+    assert ledger.inbox()[0]["id"] == first
+    assert objectives.listing()[0]["state"] == "review"
+    assert objectives.listing()[0]["continuation"]["reason"] == "time limit"
+    assert objectives.listing()[0]["steps"] == ["First"]
+
+
+def test_duplicate_planner_output_stops_cleanly(lab, fo_home, monkeypatch):
+    oid, calls = planned_batch(fo_home, monkeypatch)
+    objectives.start(oid, extra_steps=2)
+    queue.perform(queue.claim())
+    assert queue.perform(queue.claim()).status == "ready"
+    assert not queue.claim() and len(calls) == 2
+    assert objectives.listing()[0]["continuation"]["reason"] == "invalid or repeated suggestion"

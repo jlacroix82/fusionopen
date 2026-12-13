@@ -1,4 +1,4 @@
-# FusionOpen 0.3 · Pair your first worker
+# FusionOpen 0.4 · Pair your first worker
 
 One coordinator owns the local SQLite ledger, project briefs and approvals. Keep it
 on a trusted machine. Each remote device runs an outbound worker and chooses the
@@ -38,7 +38,7 @@ openssl req -x509 -newkey rsa:3072 -nodes -days 365 -keyout worker.key -out work
 fo relay --bind 127.0.0.1 --port 18766 --cert worker.crt --key worker.key
 ```
 
-The relay accepts only enrollment, polling, launch, heartbeat and result messages
+The relay accepts enrollment, polling, launch, heartbeat, scoped transfers and results
 over HTTPS. The worker pins the entire leaf certificate by SHA-256 before sending
 credentials. Pinning replaces public CA, hostname and expiry checks. Protect the
 private key and rotate it deliberately. Revoke old profiles and re-pair after a
@@ -74,6 +74,10 @@ A revoked profile loses server access immediately. Revocation cannot kill a
 command already running on another machine.
 
 ## Give a worker real work
+
+- **sync-check** transfers one approved Git snapshot. **hermes** reviews a
+  supplied brief with a worker-selected model. See the [operations guide](OPERATIONS.md)
+  for enrollment, shared capacity, artifact handling and provider access.
 
 - **check** runs only the test command configured on that device for the matching
   worktree project. Register the trusted clone with `fo project add` first. The

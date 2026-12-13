@@ -52,6 +52,7 @@ function badge(text, style) {
   return '<span class="pill '+(style || tone[text] || "")+'">'+esc(text)+'</span>';
 }
 function page(id) {
+  if (id==="briefing") showBrief();
   all(".page").forEach(x => x.hidden = x.id !== id);
   all("[data-page]").forEach(x => x.classList.toggle("selected", x.dataset.page === id));
   window.scrollTo(0, 0);
@@ -146,6 +147,8 @@ function goals() {
     const next = o.steps[o.cursor];
     let actions = button("handoff",o.id,"Handoff");
     if (start) actions += button("start",o.id,"Start "+(o.mode==="batch"?"batch":"step"),"primary");
+    if (start && !o.cursor && o.mode==="batch" && o.planner && o.budget>o.steps.length)
+      actions += button("continue-window",o.id,"Allow continuation");
     if (["active","draft","planning"].includes(o.state) || o.paused) actions += button("pause",o.id,o.paused?"Resume":"Pause");
     if (current?.status) actions += button("run",current.id,o.state==="review"?"Inspect & decide":"Inspect run","link");
     return '<section><div class="line">'+badge(o.paused?"paused":o.state)+'<strong>'+esc(o.project)+'</strong> · '+
@@ -156,6 +159,8 @@ function goals() {
       (o.state==="review"?'<p>Review the tested changes before continuing.</p>':
        o.state==="attention"?'<p class="warn">'+esc(current?.note || "Inspect the previous assignment.")+'</p>':
        next?'<p>Next · '+esc(next)+'</p>':'')+
+      (o.continuation?'<p class="hint">Continuation · '+esc(o.continuation.reason||"active")+
+        ' · Up to '+o.continuation.maximum+' total steps · Dispatch until '+esc(stamp(o.continuation.deadline))+'</p>':"")+
       '<details data-group="'+esc(o.id)+'"><summary>All milestones</summary><ol>'+
       o.steps.map((s,i)=>'<li>'+(i<o.cursor?"✓ ":"")+esc(s)+'</li>').join("")+'</ol></details>'+
       (o.proposal?'<div class="hint">Proposed next step<br>'+esc(o.proposal)+'<div class="actions">'+
@@ -209,7 +214,7 @@ function map(full) {
   let html = node("db","Coordinator · This computer","Local queue · "+(data.orchestrator.model || data.orchestrator.kind || "rules"),
                   data.queue.paused?"Paused":"Online",data.queue.paused?"warn":"ok");
   const devices = data.team.devices.filter(d=>d.state==="approved" && matches([d.name,d.project,...d.capabilities].join(" "))).map(d=>
-    node("pc",d.name,[d.project,...d.capabilities,d.verified?"Probe verified":"Awaiting probe"].join(" · "),
+    node("pc",d.name,[d.project,...d.capabilities,describe(d.spec),d.verified?"Probe verified":"Awaiting probe"].filter(Boolean).join(" · "),
          !d.online?"Offline":d.active?"Working":"Online",!d.online?"":d.active?"live":"ok")).join("");
   const content = workers+projects+(devices?'<h3>Paired devices</h3>'+devices:"");
   html += '<div class="tree">'+(full || data.workers.length+data.projects.length<=7 ? content :
@@ -318,6 +323,7 @@ document.addEventListener("click",async e=>{
       ([name,body])=>"<h3>"+esc(name)+"</h3><pre>"+esc(body)+"</pre>").join(""));
     if (kind==="pause") await action("objective/pause",{id,paused:!o.paused});
     if (kind==="start") await action("objective/start",{id},"Authorized and queued");
+    if (kind==="continue-window") continuation(o);
     if (["approve","reject"].includes(kind)) await action("objective/proposal",{id,task:o.proposal,approve:kind==="approve"});
     if (kind==="unschedule") await action("schedule/remove",{id});
     if (kind==="cancel" && confirm("Cancel this queued task?")) await action("queue/cancel",{id});
@@ -377,10 +383,17 @@ function pairPrompt() {
   else if (!project) help = "Select a registered project.";
   else if (!/^[a-zA-Z0-9][a-zA-Z0-9 _.-]*$/.test(project)) help = "Use fo join manually with the quoted project name.";
   else if (tags.length>16 || !tags.every(tag=>/^[a-z][a-z0-9_-]{0,39}$/.test(tag))) help = "Enter up to 16 lowercase capabilities.";
-  $("#pair-command").textContent = help || 'fo join --url '+endpoint.url+' --pin '+endpoint.pin+' --project "'+project+'" --offer '+tags.join(",");
+  const model=$("#pair-model").value.trim(), pool=$("#pair-pool").value;
+  const gpus=Number($("#pair-gpus").value), ram=Number($("#pair-ram").value);
+  if (tags.includes("hermes") && !model) help="Choose the worker’s model under Model and capacity.";
+  if (model && !/^[a-zA-Z0-9][a-zA-Z0-9_.:+/-]{0,119}$/.test(model)) help="Enter a valid model ID.";
+  if (![gpus,ram].every(n=>Number.isInteger(n)&&n>=0&&n<=65536)) help="Check the GPU and memory values.";
+  $("#pair-command").textContent = help || 'fo join --url '+endpoint.url+' --pin '+endpoint.pin+' --project "'+project+'" --offer '+tags.join(",")+
+    (model?" --model "+model:"")+(pool?" --pool "+pool:"")+(gpus?" --gpus "+gpus:"")+(ram?" --ram-gb "+ram:"");
   $("#copy-pair").disabled = !!help;
 }
 $("#pair-project").onchange = $("#pair-offer").oninput = pairPrompt;
+for (const s of ["#pair-model","#pair-ram","#pair-gpus","#pair-pool"]) $(s).oninput=pairPrompt;
 $("#copy-pair").onclick = async () => {
   try { await navigator.clipboard.writeText($("#pair-command").textContent); flash("Pairing command copied"); }
   catch { flash("Select the command above to copy it."); }
@@ -390,12 +403,24 @@ $("#pair-first").onclick = $("#team-network").onclick = () => {
 };
 function targets() {
   const peers = paired().filter(d=>d.project===hf.project.value);
-  const offers = [...new Set(["probe","check",...peers.flatMap(d=>d.capabilities)])];
+  const offers = [...new Set(["probe","check","sync-check","hermes",...peers.flatMap(d=>d.capabilities)])];
+  $("#sync-options").hidden=hf.capability.value!=="sync-check";
+  options(hf.run_id,data.runs.filter(r=>r.project===hf.project.value && r.branch && ["ready","checkpoint"].includes(r.status))
+    .map(r=>[r.id,r.id+" · "+r.task.slice(0,48)]),"Current committed HEAD");
+  options(hf.asset,data.artifacts.filter(a=>a.project===hf.project.value).map(a=>[a.id,a.name+" · "+a.digest.slice(0,8)]),"No input file");
+  options(hf.pool,data.team.pools.map(p=>[p.name,p.name+" · "+p.free+" free"]),"Unpooled");
   render("#offers",offers.map(c=>'<option value="'+esc(c)+'"></option>').join(""));
   options(hf.target,peers.filter(d=>d.capabilities.includes(hf.capability.value)).map(
-    d=>[d.id,deviceLabel(d.id)+(d.online?"":" · offline")]),"Any approved match");
+    d=>[d.id,deviceLabel(d.id)+(d.online?"":" · offline")+(d.spec.pool?" · "+d.spec.pool:"")]),"Any approved match");
 }
 hf.project.onchange = hf.capability.oninput = targets;
+hf.target.onchange=()=>{
+  const peer=paired().find(d=>d.id===hf.target.value);
+  if (peer?.spec.pool && hf.capability.value!=="probe") {
+    hf.pool.value=peer.spec.pool; hf.units.value=1; $("#constraints").open=true;
+  }
+};
+hf.pool.onchange=()=>hf.units.value=hf.pool.value?1:0;
 let handoffKey;
 function compose(d) {
   $("#handoff-form").reset();
@@ -415,7 +440,12 @@ $("#new-request").onclick = () => compose();
 $("#handoff-form").onsubmit = async e=>{
   e.preventDefault();
   try {
-    await api("team/draft",{...Object.fromEntries(new FormData(e.target)),target:hf.target.value||null,request_key:handoffKey});
+    const sync=hf.capability.value==="sync-check";
+    await api("team/draft",{project:hf.project.value,capability:hf.capability.value,need:hf.need.value,criteria:hf.criteria.value,
+      run_id:hf.run_id.value||null,target:hf.target.value||null,request_key:handoffKey,
+      requirements:{model:hf.model.value.trim(),pool:hf.pool.value,units:Number(hf.units.value),
+        gpus:Number(hf.gpus.value),ram_gb:Number(hf.ram_gb.value),
+        asset:sync?hf.asset.value||null:null,return_mb:sync?Number(hf.return_mb.value):0}});
     $("#handoff-editor").close();
     page("team");
     await refresh();
@@ -428,7 +458,7 @@ function card(header, title, details, buttons) {
 }
 function pairing(d) {
   return card(badge("Pairing","warn")+esc(d.project),d.name,'<p>'+esc(d.capabilities.join(" · "))+
-    '</p><small>'+esc(d.id)+'</small>',button("pair",d.id,"Enter code","primary")+button("revoke",d.id,"Dismiss"));
+    '</p><small>'+esc(describe(d.spec))+'</small><small>'+esc(d.id)+'</small>',button("pair",d.id,"Enter code","primary")+button("revoke",d.id,"Dismiss"));
 }
 const requestLink = id => button("request",id,"Details","link");
 function decision(r) {
@@ -447,7 +477,7 @@ function decision(r) {
 }
 function requestTable(rows) {
   return table(rows,[["Request",r=>esc(r.need)+"<small>"+esc(r.project)+" · "+esc(r.capability)+"</small>"],
-    ["Status",r=>badge(r.state)],["",r=>requestLink(r.id)+(r.state==="queued"?button("decline",r.id,"Cancel")+
+    ["Status",r=>badge(r.state)+(r.waiting_for?"<small>Waiting for "+esc(r.waiting_for)+"</small>":"")],["",r=>requestLink(r.id)+(r.state==="queued"?button("decline",r.id,"Cancel")+
       (r.target||r.resume_device?button("confirm-reroute",r.id,"Reassign"):""):"")]],
     "No handoffs here.");
 }
@@ -474,6 +504,7 @@ $("#memory").onsubmit=async e=>{
     "Published to project memory")) e.target.reset();
 };
 function teamView() {
+  operationsView();
   firstProject($("#pair-project")); firstProject($("#memory-project"));
   pairPrompt(); loadNotes();
   const pending=data.team.devices.filter(d=>d.state==="pending").map(pairing);
@@ -481,7 +512,7 @@ function teamView() {
   render("#paired",table(paired(),[
     ["Device",d=>esc(d.name)+"<small>"+esc(d.project)+" · "+esc(d.id.slice(-6))+"</small>"],
     ["Connection",d=>badge(d.online?"Online":"Offline",d.online?"ok":"")+"<small>"+(d.verified?"Probe verified":"No probe yet")+"</small>"],
-    ["Offers",d=>esc(d.capabilities.join(", "))],["Work",d=>esc(d.active||"—")+"<small>"+d.turns+" turns · "+Math.round(d.seconds||0)+" s</small>"],
+    ["Offers",d=>esc(d.capabilities.join(", "))+"<small>"+esc(describe(d.spec))+"</small>"],["Work",d=>esc(d.active||"—")+"<small>"+d.turns+" turns · "+Math.round(d.seconds||0)+" s</small>"],
     ["",d=>(d.capabilities.includes("probe")?button("test-peer",d.id,"Test"):"")+button("revoke",d.id,"Revoke")]
   ],"Pair a device to see its heartbeat and capabilities."));
   const busy=["reserved","running","queued","waiting"];
@@ -504,6 +535,10 @@ async function reviewRelease(id) {
   const {notes}=await api("team/brief",{project:r.project,limit:40});
   modal("Release handoff",'<p>'+esc(r.project)+' · '+esc(r.capability)+' · '+esc(deviceLabel(r.target))+'</p>'+
     '<h3>'+esc(r.need)+'</h3><p>'+esc(r.criteria)+'</p><small>'+esc(r.revision||"No Git revision")+'</small>'+
+    '<small>'+esc(describe(r.requirements))+'</small>'+
+    (r.capability==="sync-check"?'<p class="warn">Release the full tracked source snapshot to '+esc(deviceLabel(r.target))+
+      '? Only use a trusted worker. Check the commit for credentials before sharing.</p>'+
+      '<p>Input · '+esc(r.requirements.asset||"none")+' · Result budget '+r.requirements.return_mb+' MiB</p>':"")+
     '<label>Share one project note<select id="share-note"></select></label><div id="note-preview"></div>'+
     '<p>The selected worker will receive this request and any attached note. Its local adapter may contact a provider.</p>'+
     '<div class="actions">'+button("send-request",id,"Release to queue","primary")+'</div>');
@@ -548,6 +583,84 @@ document.addEventListener("click",async e=>{
     if (kind==="accept-result") await action("team/decide",{rid:id,action:"accept"},"Result accepted");
   } catch(error) { flash(error.message); }
 });
+
+const stamp = ts=>new Date(ts*1000).toLocaleString();
+const bytes = n => n>=1073741824 ? (n/1073741824).toFixed(1)+" GiB" :
+  n>=1048576 ? (n/1048576).toFixed(1)+" MiB" : n>=1024 ? (n/1024).toFixed(1)+" KiB" : n+" B";
+function describe(s) {
+  return [s.pool && (s.pool+(s.units?" × "+s.units:"")),s.gpus && s.gpus+" GPU",s.ram_gb && s.ram_gb+" GiB",
+          s.model,...(s.models||[])].filter(Boolean).join(" · ");
+}
+function continuation(o) {
+  const max=Math.min(10,o.budget-o.steps.length);
+  modal("Allow continuation",'<h3>'+esc(o.goal)+'</h3><p>Once all '+o.steps.length+' listed steps pass, '+esc(o.planner)+
+    ' may generate additional steps for '+esc(o.lead)+' to implement in this batch. Each step requires a passing check. Provider charges may apply.</p>'+
+    '<form id="allow-window"><div class="pair"><label>Additional steps<input required type="number" name="extra" min="1" max="'+max+'" value="1"></label>'+
+    '<label>Dispatch window in minutes<input required type="number" name="minutes" value="60" min="1" max="1440"></label></div>'+
+    '<p>New work stops at the limit. Active work may finish. You decide whether to merge.</p>'+
+    '<div class="actions"><button class="primary">Authorize and start batch</button></div></form>');
+  $("#allow-window").onsubmit=async e=>{
+    e.preventDefault();
+    const fields=e.target.elements;
+    $("#details").close();
+    await action("objective/start",{id:o.id,extra_steps:Number(fields.extra.value),minutes:Number(fields.minutes.value)},"Batch started");
+  };
+}
+$("#pool-form").onsubmit=async e=>{
+  e.preventDefault();
+  const fields=e.target.elements;
+  if (await action("team/pool",{name:fields.name.value,capacity:Number(fields.capacity.value),
+    reserved:Number(fields.reserved.value)},"Pool capacity updated")) e.target.reset();
+};
+function operationsView() {
+  const pools=data.team.pools;
+  options($("#pair-pool"),pools.map(p=>[p.name,p.name]),"Unpooled");
+  render("#pool-table",table(pools,[["Pool",p=>esc(p.name)],["Total",p=>p.capacity],["External",p=>p.reserved],
+    ["In use",p=>p.used],["Free",p=>badge(p.free,p.free?"ok":"warn")]],"No shared capacity limits yet."));
+  const store=data.storage;
+  render("#storage-state",store.online?badge(bytes(store.free)+" free","ok"):badge("Offline","bad"));
+  $("#storage-path").textContent=store.online?store.path+" · "+store.count+" objects including Git snapshots":"Check the configured volume.";
+  render("#file-table",table(data.artifacts,[
+    ["File",a=>esc(a.name)+"<small>"+esc(a.project)+" · "+esc(a.kind)+"</small>"],
+    ["Size",a=>bytes(a.size)],["Revision",a=>esc(a.revision?.slice(0,10)||"—")],
+    ["SHA-256",a=>'<details data-group="'+esc(a.id)+'"><summary>'+esc(a.digest.slice(0,12))+'…</summary><code>'+esc(a.digest)+'</code></details>'],
+    ["Stored",a=>esc(stamp(a.created))],
+    ["",a=>'<form method="post" action="/api/export"><input type="hidden" name="token" value="'+esc(TOKEN)+'">'+
+      '<input type="hidden" name="id" value="'+esc(a.id)+'"><button>Download</button></form>']
+  ],"Add a file with fo artifact add or request a result from a sync-check worker."));
+}
+async function showBrief() {
+  try {
+    const result=await api("briefing");
+    const r=$("#brief-mode").value==="live"?result.live:result.daily.report;
+    if (!r) {
+      $("#brief-range").textContent="A daily snapshot is saved at 07:00 on the coordinator.";
+      render("#brief-body","<section>No saved morning yet. Choose Last 24 hours for a live report.</section>");
+      return;
+    }
+    $("#brief-range").textContent=stamp(r.from)+" – "+stamp(r.through)+" · Saved daily at 07:00 coordinator time";
+    const count=r.attention.length+r.review.length;
+    const metrics=[[count,"Need a decision"],[r.queued,"Queued"],[r.workers.reduce((n,w)=>n+w.attempts,0),"Worker attempts"],
+      [r.estimated_usd===null?"Unknown":"$"+r.estimated_usd.toFixed(2),"Estimated local spend"]];
+    const section=(name,content)=>"<section><h2>"+name+"</h2>"+content+"</section>";
+    const jobs=[...r.review,...r.attention];
+    render("#brief-body",'<div class="metrics">'+metrics.map(([v,l])=>'<section><b>'+esc(v)+'</b><small>'+l+'</small></section>').join("")+
+      '</div><div class="columns"><div>'+section("Open decisions",table(jobs,[
+        ["Project",j=>esc(j.project)],["Status",j=>badge(j.state||j.status)],["Item",j=>esc(j.question||j.id)]
+      ],"No pending decisions.")+'<div class="actions"><button id="brief-inbox">Open inbox</button><button id="brief-goals">View objectives</button></div>')+
+      section("Local work",table(r.local_results,[["Run",j=>runLink(j.id)],["Task",j=>esc(j.task)],["Result",j=>badge(j.status)]],"No finished runs in this period."))+
+      section("Remote work",table(r.remote_results,[["Project",j=>esc(j.project)+"<small>"+esc(j.capability)+"</small>"],
+        ["Status",j=>badge(j.state)],["",j=>requestLink(j.id)]],"No remote updates in this period."))+
+      '</div><aside>'+section("Worker usage",table(r.workers,[["Worker",w=>esc(w.worker)],["Attempts",w=>w.attempts],
+        ["Errors",w=>w.errors],["Time",w=>w.seconds+" s"]],"No completed calls.")+
+        "<p>"+esc(r.cost_basis)+"</p><small>"+r.unpriced_attempts+" unpriced attempts</small>")+
+      section("Device time",table(r.peers,[["Device",p=>esc(p.device)],["Turns",p=>p.turns],["Time",p=>p.seconds+" s"]],"No completed turns."))+
+      '</aside></div>');
+    $("#brief-inbox").onclick=()=>page("team");
+    $("#brief-goals").onclick=()=>page("goals");
+  } catch(e) { flash(e.message); }
+}
+$("#brief-refresh").onclick=$("#brief-mode").onchange=showBrief;
 page("goals");
 refresh();
 setInterval(refresh,4000);

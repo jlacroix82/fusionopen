@@ -1,4 +1,4 @@
-# FusionOpen 0.3 · Coordinator guide
+# FusionOpen 0.4 · Coordinator guide
 
 ## First run
 
@@ -13,7 +13,7 @@ Install the wheel with Python 3.11 or later in a dedicated environment. For a
 source checkout use `python -m pip install -e ".[mcp]"`. The MCP extra is optional.
 
 ```sh
-python -m pip install "fusionopen-0.3.0-py3-none-any.whl[mcp]"
+python -m pip install "fusionopen-0.4.0-py3-none-any.whl[mcp]"
 fo init
 fo doctor --no-probe
 fo project add ./game --name game --test "python -m pytest -q"
@@ -140,6 +140,9 @@ must be JSON with a single `step` string or null. It can incur provider charges.
 A suggestion never executes by itself. Approve or reject in the dashboard, or use
 `fo objective approve <id> --step "exact proposal"`. Start the new draft separately.
 An invalid suggestion or a provider failure leaves the completed work intact.
+For an opt-in alternative, [authorize a bounded continuation](OPERATIONS.md)
+when starting a new batch. This lets the planner generate additional milestones
+before the final review and replaces the post-merge suggestion.
 
 ## Compare saved model results
 

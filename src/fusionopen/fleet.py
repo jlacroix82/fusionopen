@@ -1,0 +1,138 @@
+"""Owner-controlled capacity accounting and a read-only conversational pairing guide."""
+from __future__ import annotations
+
+import json
+import re
+import shlex
+import time
+
+from . import config, ledger
+
+LABEL = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,119}")
+
+
+def integer(value, maximum=65536):
+    if type(value) is not int or not 0 <= value <= maximum:
+        raise ValueError(f"expected a whole number from 0 through {maximum}")
+    return value
+
+
+def label(value, pattern=LABEL):
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise ValueError("invalid pool, capability or model name")
+    return value
+
+
+def spec(*, pool="", gpus=0, ram_gb=0, models=None):
+    if models is None:
+        models = []
+    if not isinstance(models, list) or len(models) > 32:
+        raise ValueError("expected a list of at most 32 models")
+    return dict(pool=label(pool) if pool else "", gpus=integer(gpus), ram_gb=integer(ram_gb),
+                models=sorted({label(m, MODEL) for m in models}))
+
+
+def requirements(*, pool="", units=0, gpus=0, ram_gb=0, model="", return_mb=0, asset=None):
+    if bool(pool) != bool(units):
+        raise ValueError("specify both a pool and the number of units to reserve")
+    return dict(pool=label(pool) if pool else "", units=integer(units), gpus=integer(gpus),
+                ram_gb=integer(ram_gb), model=label(model, MODEL) if model else "",
+                return_mb=integer(return_mb, 4096), asset=asset or None)
+
+
+def get(db, subject, *, device=False):
+    query = "select spec from device_specs where device=?" if device else "select spec from handoff_specs where request=?"
+    row = db.execute(query, (subject,)).fetchone()
+    return json.loads(row[0]) if row else (spec() if device else requirements())
+
+
+def _used(db):
+    used = {}
+    for row in db.execute("""select s.spec from handoff_specs s join handoffs h on h.id=s.request
+                            where h.state in ('reserved','running','uncertain')"""):
+        need = json.loads(row[0])
+        pool = need["pool"]
+        used[pool] = used.get(pool, 0) + need["units"]
+    return used
+
+
+def pools(db):
+    used = _used(db)
+    return [dict(p) | {"used": used.get(p["name"], 0),
+                       "free": p["capacity"] - p["reserved"] - used.get(p["name"], 0)}
+            for p in db.execute("select * from pools order by name")]
+
+
+def set_pool(name, capacity, reserved=0):
+    label(name)
+    integer(capacity)
+    integer(reserved)
+    with ledger.db(write=True) as db:
+        if capacity < reserved + _used(db).get(name, 0):
+            raise ValueError("active or externally reserved work exceeds capacity")
+        db.execute("insert or replace into pools values(?,?,?)", (name, capacity, reserved))
+
+
+def compatible(device, need, capability):
+    offered = device["spec"]
+    return (capability in device["capabilities"]
+            and (offered["pool"] == need["pool"] or (capability == "probe" and not need["pool"]))
+            and offered["gpus"] >= need["gpus"] and offered["ram_gb"] >= need["ram_gb"]
+            and (not need["model"] or need["model"] in offered["models"]))
+
+
+def room(db, need):
+    if not need["pool"]:
+        return True
+    return any(p["name"] == need["pool"] and p["free"] >= need["units"] for p in pools(db))
+
+
+def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb=0):
+    """Return one next question. No credentials, discovery, commands executed or approvals."""
+    projects = list(config.load().projects)
+    if not project:
+        return {"ask": "Which project should this device help with?", "projects": projects}
+    if project not in projects:
+        raise ValueError("choose a registered project")
+    roles = {"probe": "Test a connection", "check": "Test a matching local commit",
+             "sync-check": "Receive a Git snapshot and run the local test command",
+             "hermes": "Review a brief through the worker's Hermes CLI"}
+    if not role:
+        return {"ask": "What should the new device do?", "roles": roles}
+    if role not in roles:
+        raise ValueError("choose a supported role")
+    endpoint = json.loads(ledger.kv_get("worker_endpoint") or "null")
+    if not endpoint:
+        return {"ask": "Start the private worker relay on the coordinator first."}
+    if device_id:
+        with ledger.db() as db:
+            row = db.execute("select state,capabilities,created,last_seen,verified from devices where id=? and project=?",
+                             (device_id, project)).fetchone()
+        if not row or row["state"] == "revoked" or (row["state"] == "pending" and time.time()-row["created"] >= 600):
+            return {"ask": "Start a fresh pairing with an unused profile name."}
+        if role not in json.loads(row["capabilities"]):
+            raise ValueError("device does not offer that role")
+        if row["state"] == "pending":
+            return {"ask": "Check the device ID and capabilities in Inbox. Enter its code there within ten minutes. Keep the code out of chat."}
+        if not row["last_seen"] or time.time()-row["last_seen"] >= 90:
+            return {"ask": "Resume fo runner on the paired device with the same profile."}
+        return {"ask": "What should I draft for review?" if row["verified"] else "Use Network → Test, then release the probe in Inbox.",
+                "state": "online", "verified": bool(row["verified"])}
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,119}", project):
+        raise ValueError("use fo join manually for this project name")
+    if role == "hermes" and not model:
+        return {"ask": "Which model is configured for this device's Hermes CLI?"}
+    info = spec(pool=pool, gpus=gpus, ram_gb=ram_gb, models=[model] if model else [])
+    profile = re.sub("[^A-Za-z0-9_-]", "-", project)[:35] + "-" + role
+    args = ["fo", "join", "--url", endpoint["url"], "--pin", endpoint["pin"], "--project", project,
+            "--offer", "probe" if role == "probe" else "probe," + role, "--profile", profile]
+    for key in ("pool", "gpus", "ram_gb"):
+        if info[key]:
+            args.extend(["--" + key.replace("_","-"), str(info[key])])
+    if model:
+        args.extend(["--model", model])
+    return {"ask": "Run the command on the intended computer. Share only its device ID here.",
+            "role": roles[role], "command": shlex.join(args), "resume": f"fo runner --profile {profile}",
+            "caution": {"sync-check": "Only enroll trusted test hosts. The approved commit runs with local account privileges.",
+                        "hermes": "The local Hermes provider can see the request and any shared note."}.get(role, "")}

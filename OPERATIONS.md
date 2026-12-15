@@ -1,8 +1,10 @@
-# FusionOpen 0.4 · Operating a distributed team
+# FusionOpen 0.5 · Operating a distributed team
 
 Keep the coordinator database on local disk. Stop active jobs, back up the home
 directory, and update the coordinator and relay together. Update workers before
-using new roles. Existing projects and 0.3 credentials remain in place. Review
+using new roles. Existing projects, reviews and credentials remain in place.
+The 0.5 schema adds tables on first access. Drain all assignments before a
+downgrade because 0.4 cannot enforce file limits or verify corrections. Review
 [the pairing guide](TEAMS.md) for HTTPS setup, credential handling and recovery.
 
 ## Connect a device through Jarvis
@@ -143,14 +145,32 @@ editor and a trusted API planner. Draft a batch with room for generated steps.
 
 ```sh
 fo objective create -p game --goal "Improve keyboard support" --criteria "Keyboard-only use passes tests" --step "Cover the reset key in tests" --lead EDITOR --planner PLANNER --mode batch --budget 3
-fo objective start OBJECTIVE_ID --extra-steps 2 --minutes 120
+fo objective start OBJECTIVE_ID --extra-steps 2 --minutes 120 --followup-file tests/input.gd --followup-file tests/smoke.gd
 ```
 
-The owner can also choose **Allow continuation** on a new eligible draft.
-The API planner receives the goal, criteria and verified milestone titles.
-Generated work has the same project, editor, optional rescue and review route
-and test gates. **This grants the planner authority to choose new tasks.**
-Use a trusted planner and restrict the editor's operating-system access.
+The owner can also choose **Allow continuation** on a new eligible draft and
+enter one file per line. These paths apply only to generated steps. Use exact,
+case-sensitive project-relative paths with forward slashes. List at most 100.
+Wildcards, duplicate paths, traversal and protected files are rejected.
+**Upgrade note** — 0.4 start commands with `--extra-steps` now need at least
+one `--followup-file`. An old queued follow-up with no approval stops at the
+last verified checkpoint. Ordinary starts and post-merge proposals are unchanged.
+
+The API planner receives the goal, criteria, verified milestone titles and
+permitted paths. It must return a subset for each step, for example
+`{"step":"Cover held keys","files":["tests/input.gd"]}`, or `{"step":null}`.
+Missing or unapproved declarations stop the batch before another editor runs.
+FusionOpen checks each commit against the verified parent before running the
+project test. An edit can modify a regular file or add a regular non-executable
+file. Deletions, renames, merge commits, links, permission changes and edits to
+other paths are held. The same checks apply to repair and rescue attempts.
+The previous passing branch returns to review if an optional edit fails.
+
+Inspect the run for the approved and observed paths. The handoff and morning
+briefing show why continuation stopped. Always review the diff and the tests.
+These checks govern Git evidence. A CLI can still read files, edit its scratch
+directory, change the meaning of an allowed test or use its account privileges.
+Run trusted tools under a restricted account. The same applies to project tests.
 A batch permits up to ten additional steps inside the existing total budget.
 The 1–1440 minute window blocks new dispatch after the deadline. Active work
 may finish. Step and time limits do not enforce provider spending limits.
@@ -160,6 +180,26 @@ repeated suggestion, empty plan or exhausted limit stops continuation. A
 verified candidate waits for human review. This mode replaces the usual
 post-merge planner suggestion. Use `fo queue --pause` to block new assignments
 and `fo queue --resume` to restore dispatch. Ordinary Start retains 0.3 behavior.
+
+## Verify a correction
+
+When a reviewer finds a problem, inspect the pending run and prepare one
+local commit whose only parent is its tested revision. Leave the reviewed
+branch and main checkout intact. Ensure the new commit exists in the same
+repository. Inspect it before authorizing execution of the project test.
+Choose **Verify correction** on the objective or use the owner CLI.
+
+```sh
+fo objective correct OBJECTIVE_ID --run-id REVIEW_RUN_ID --revision FULL_COMMIT_ID --allow-file main.gd --allow-file tests/smoke.gd
+fo objective handoff OBJECTIVE_ID
+```
+
+The coordinator verifies the exact commit, file limits, project checks and
+configured reviewer in isolation. It calls neither the editor nor the planner.
+A passing correction replaces the review candidate, keeping the earlier
+checkpoint and evidence. A failure or cancellation restores the earlier review.
+Only a separate owner decision can merge the tested revision. Peer reports
+are bound to the revision they inspected. Request fresh feedback on the new run.
 
 ## Read the morning briefing
 

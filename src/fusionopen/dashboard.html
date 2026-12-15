@@ -58,7 +58,7 @@
               <label>Independent reviewer<select name="reviewer"></select></label>
               <small>A selected reviewer must return LGTM for the change to advance.</small>
               <label>Optional planner<select name="planner"></select></label>
-              <small>Suggest a step after the final merge. To run generated steps before review, leave room in the batch and choose Allow continuation when starting. This sends the goal, criteria and milestone names to the planner. Provider charges may apply.</small>
+              <small>Suggest a step after the final merge. For earlier follow-ups, leave room in the batch and choose Allow continuation at start. The planner receives the goal, criteria, milestone names and approved follow-up paths. Provider charges may apply.</small>
               <p id="route-help" class="hint"></p>
             </fieldset>
             <fieldset hidden>
@@ -136,7 +136,7 @@
         </details>
         <pre id="pair-command"></pre>
         <button id="copy-pair" disabled>Copy command</button>
-        <p>Run this on the other device with FusionOpen 0.4 installed. Confirm its code here within 10 minutes.</p>
+        <p>Run this on the other device with FusionOpen 0.5 installed. Confirm its code here within 10 minutes.</p>
         <div id="pending-devices"></div>
       </section><section><h2>Access &amp; connections</h2><p>Mapped devices are inventory only. Adding a label never grants file access, connects a remote service or reserves a GPU.</p>
         <p>Configured workers come from <code>config.yaml</code>. Check sign-in and model access on the coordinator with <code>fo doctor</code>.</p>

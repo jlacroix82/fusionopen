@@ -142,7 +142,8 @@ setup.onsubmit = async e => {
 
 function goals() {
   const html = data.objectives.map(o=>{
-    const current = data.queue.jobs.find(j=>j.objective===o.id);
+    const latest = data.queue.jobs.find(j=>j.objective===o.id);
+    const current = o.state==="review" ? data.queue.jobs.find(j=>j.objective===o.id && j.status==="ready") : latest;
     const start = o.state==="draft" && !o.paused;
     const next = o.steps[o.cursor];
     let actions = button("handoff",o.id,"Handoff");
@@ -151,6 +152,8 @@ function goals() {
       actions += button("continue-window",o.id,"Allow continuation");
     if (["active","draft","planning"].includes(o.state) || o.paused) actions += button("pause",o.id,o.paused?"Resume":"Pause");
     if (current?.status) actions += button("run",current.id,o.state==="review"?"Inspect & decide":"Inspect run","link");
+    if (o.state==="review" && !o.paused && current?.revision) actions += button("correct",o.id,"Verify correction");
+    if (latest?.status && current && latest.id!==current.id) actions += button("run",latest.id,"Inspect stopped step","link");
     return '<section><div class="line">'+badge(o.paused?"paused":o.state)+'<strong>'+esc(o.project)+'</strong> · '+
       esc(o.mode==="batch"?"Up to "+o.budget+" steps per review":"Review every step")+'</div><h2 style="margin-top:12px">'+
       esc(o.goal)+'</h2><p>'+esc(o.criteria)+'</p><progress value="'+o.cursor+'" max="'+o.steps.length+'"></progress>'+
@@ -159,8 +162,10 @@ function goals() {
       (o.state==="review"?'<p>Review the tested changes before continuing.</p>':
        o.state==="attention"?'<p class="warn">'+esc(current?.note || "Inspect the previous assignment.")+'</p>':
        next?'<p>Next · '+esc(next)+'</p>':'')+
-      (o.continuation?'<p class="hint">Continuation · '+esc(o.continuation.reason||"active")+
-        ' · Up to '+o.continuation.maximum+' total steps · Dispatch until '+esc(stamp(o.continuation.deadline))+'</p>':"")+
+      (o.continuation?'<p class="hint">'+(o.continuation.state==="active"?
+        'Up to '+o.continuation.maximum+' total steps · Dispatch until '+esc(stamp(o.continuation.deadline)):
+        'Follow-ups stopped · '+esc(o.continuation.reason||"finished"))+
+        (o.continuation.files?.length?'<small>Follow-up files · '+esc(o.continuation.files.join(", "))+'</small>':"")+'</p>':"")+
       '<details data-group="'+esc(o.id)+'"><summary>All milestones</summary><ol>'+
       o.steps.map((s,i)=>'<li>'+(i<o.cursor?"✓ ":"")+esc(s)+'</li>').join("")+'</ol></details>'+
       (o.proposal?'<div class="hint">Proposed next step<br>'+esc(o.proposal)+'<div class="actions">'+
@@ -298,6 +303,9 @@ function modal(title, html) {
 async function inspect(id) {
   const r = await api("run/"+id);
   let html = "<p>"+badge(r.status)+" "+esc(r.pattern)+" · "+esc(r.task)+"</p>";
+  if (r.rule) html += '<div class="hint"><strong>'+esc(r.rule.kind==="correction"?"Owner correction":"Generated step")+
+    '</strong><p>Allowed · '+esc(r.rule.files.join(", "))+'</p><p>Changed · '+
+    esc(r.rule.changed?.join(", ")||"No recorded diff")+'</p>Previous run · '+esc(r.rule.predecessor)+'</div>';
   html += table(r.attempts||[],[["Worker",a=>esc(a.worker)],["Role",a=>esc(a.role)],["Result",a=>a.ok?"Returned":"Failed"]]);
   if (r.checks?.length) html += "<h3>Project checks</h3>"+r.checks.map(c=>
     "<p>"+badge(c.passed?"Passed":"Failed",c.passed?"ok":"bad")+" "+esc(c.worker)+" · "+esc(c.revision)+"</p><pre>"+esc(c.detail)+"</pre>").join("");
@@ -324,6 +332,7 @@ document.addEventListener("click",async e=>{
     if (kind==="pause") await action("objective/pause",{id,paused:!o.paused});
     if (kind==="start") await action("objective/start",{id},"Authorized and queued");
     if (kind==="continue-window") continuation(o);
+    if (kind==="correct") correction(o);
     if (["approve","reject"].includes(kind)) await action("objective/proposal",{id,task:o.proposal,approve:kind==="approve"});
     if (kind==="unschedule") await action("schedule/remove",{id});
     if (kind==="cancel" && confirm("Cancel this queued task?")) await action("queue/cancel",{id});
@@ -591,19 +600,54 @@ function describe(s) {
   return [s.pool && (s.pool+(s.units?" × "+s.units:"")),s.gpus && s.gpus+" GPU",s.ram_gb && s.ram_gb+" GiB",
           s.model,...(s.models||[])].filter(Boolean).join(" · ");
 }
+function fileInput(label) {
+  return '<label>'+label+'<textarea name="paths" rows="3" required placeholder="tests/smoke.gd"></textarea></label>'+
+    '<small>One exact path per line, relative to the project. Use forward slashes. No patterns, deletions or renames.</small>'+
+    '<p class="warn" role="alert" id="scope-error"></p>';
+}
+async function authorizeFiles(url, fields, body, message) {
+  const files=fields.paths.value.split("\n").map(value=>value.trim()).filter(Boolean);
+  const submit=fields.paths.form.querySelector("button");
+  submit.disabled=true;
+  try {
+    if (!files.length) throw new Error("Enter at least one file.");
+    await api(url,{...body,[url==="objective/start"?"followup_files":"files"]:files});
+    $("#details").close();
+    flash(message);
+    await refresh();
+  } catch(error) {
+    $("#scope-error").textContent=error.message;
+    submit.disabled=false;
+  }
+}
+function correction(o) {
+  const run=data.queue.jobs.find(j=>j.objective===o.id && j.status==="ready");
+  modal("Verify correction",'<h3>'+esc(o.goal)+'</h3><p>Choose a single local Git commit directly on this reviewed version.</p>'+
+    '<code>'+esc(run.revision)+'</code><p>Inspect the commit first. The project test and any configured reviewer run again. '+
+    'A passing correction returns for your decision. The original stays available if verification fails.</p>'+
+    '<form id="verify-correction"><label>Full correction commit ID<input name="revision" required pattern="[0-9a-f]{40}([0-9a-f]{24})?"></label>'+
+    fileInput("Files allowed in this correction")+'<button class="primary">Queue verification</button></form>');
+  $("#verify-correction").onsubmit=e=>{
+    e.preventDefault();
+    const fields=e.target.elements;
+    authorizeFiles("objective/correct",fields,{id:o.id,run_id:run.id,revision:fields.revision.value},"Correction queued for checks");
+  };
+}
 function continuation(o) {
   const max=Math.min(10,o.budget-o.steps.length);
   modal("Allow continuation",'<h3>'+esc(o.goal)+'</h3><p>Once all '+o.steps.length+' listed steps pass, '+esc(o.planner)+
     ' may generate additional steps for '+esc(o.lead)+' to implement in this batch. Each step requires a passing check. Provider charges may apply.</p>'+
     '<form id="allow-window"><div class="pair"><label>Additional steps<input required type="number" name="extra" min="1" max="'+max+'" value="1"></label>'+
     '<label>Dispatch window in minutes<input required type="number" name="minutes" value="60" min="1" max="1440"></label></div>'+
-    '<p>New work stops at the limit. Active work may finish. You decide whether to merge.</p>'+
+    fileInput("Files the planner may change after the listed steps")+
+    '<p>The planner receives these paths. An out-of-scope follow-up stops the batch and keeps the previous candidate for review. '+
+    'These limits apply to Git changes. Active work may finish after the deadline.</p>'+
     '<div class="actions"><button class="primary">Authorize and start batch</button></div></form>');
   $("#allow-window").onsubmit=async e=>{
     e.preventDefault();
     const fields=e.target.elements;
-    $("#details").close();
-    await action("objective/start",{id:o.id,extra_steps:Number(fields.extra.value),minutes:Number(fields.minutes.value)},"Batch started");
+    await authorizeFiles("objective/start",fields,{id:o.id,extra_steps:Number(fields.extra.value),
+      minutes:Number(fields.minutes.value)},"Batch started");
   };
 }
 $("#pool-form").onsubmit=async e=>{
@@ -655,6 +699,9 @@ async function showBrief() {
         ["Errors",w=>w.errors],["Time",w=>w.seconds+" s"]],"No completed calls.")+
         "<p>"+esc(r.cost_basis)+"</p><small>"+r.unpriced_attempts+" unpriced attempts</small>")+
       section("Device time",table(r.peers,[["Device",p=>esc(p.device)],["Turns",p=>p.turns],["Time",p=>p.seconds+" s"]],"No completed turns."))+
+      section("Follow-up limits",table(r.continuations||[],[
+        ["Objective",c=>esc(c.objective)],["Files",c=>esc(c.files?.join(", ")||"Unrecorded")],
+        ["Status",c=>esc(c.reason||c.state)]],"No generated steps authorized."))+
       '</aside></div>');
     $("#brief-inbox").onclick=()=>page("team");
     $("#brief-goals").onclick=()=>page("goals");

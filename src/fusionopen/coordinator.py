@@ -142,13 +142,33 @@ def _expire(con):
                 (time.time() - STALE,))
 
 
+def restore_checkpoint(con, job):
+    """A failed optional step must not displace the last tested candidate."""
+    rule = ledger.rule(con, job["id"])
+    if not rule:
+        return False
+    if not con.execute("""update runs set status='ready' where id=? and status='checkpoint'
+                        and id in (select id from jobs where objective=? and revision=? and state='done')""",
+                       (rule["predecessor"], job["objective"], job["parent"])).rowcount:
+        return False
+    if rule["kind"] == "generated":
+        oid = job["objective"]
+        steps = json.loads(con.execute("select steps from objectives where id=?", (oid,)).fetchone()[0])
+        con.execute("update objectives set steps=? where id=?", (json.dumps(steps[:job["step"]]), oid))
+    return True
+
+
 def _expire_windows(con):
-    rows = con.execute("""select j.*,c.initial from jobs j join continuations c on c.objective=j.objective
-                         where j.state='queued' and c.state='active' and c.deadline<=?""", (time.time(),)).fetchall()
+    now = time.time()
+    rows = con.execute("""select j.*,c.initial,c.deadline from jobs j join continuations c on c.objective=j.objective
+                         left join milestone_rules m on m.job=j.id
+                         where j.state='queued' and c.state='active' and
+                         (c.deadline<=? or (j.step>=c.initial and m.job is null))""", (now,)).fetchall()
     for j in rows:
         oid = j["objective"]
-        con.execute("update jobs set state='cancelled',note='Time limit reached' where id=?", (j["id"],))
-        con.execute("update continuations set state='stopped',reason='time limit' where objective=?", (oid,))
+        reason = "time limit" if j["deadline"] <= now else "owner file approval required"
+        con.execute("update jobs set state='cancelled',note=? where id=?", (reason, j["id"]))
+        con.execute("update continuations set state='stopped',reason=? where objective=?", (reason, oid))
         if j["step"] >= j["initial"]:
             # A generated step whose approval window elapsed must not become a normal milestone.
             steps = json.loads(con.execute("select steps from objectives where id=?", (oid,)).fetchone()[0])
@@ -219,6 +239,8 @@ def _hold(con, job):
     con.execute("update continuations set state='stopped',reason='assignment held' where objective=? and state='active'",
                 (job["objective"],))
     state = "complete" if job["step"] is None else "attention"
+    if restore_checkpoint(con, job):
+        state = "review"
     con.execute("update objectives set state=? where id=?", (state, job["objective"]))
 
 

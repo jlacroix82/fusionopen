@@ -1,4 +1,4 @@
-# FusionOpen 0.4 · Coordinator guide
+# FusionOpen 0.5 · Coordinator guide
 
 ## First run
 
@@ -13,7 +13,7 @@ Install the wheel with Python 3.11 or later in a dedicated environment. For a
 source checkout use `python -m pip install -e ".[mcp]"`. The MCP extra is optional.
 
 ```sh
-python -m pip install "fusionopen-0.4.0-py3-none-any.whl[mcp]"
+python -m pip install "fusionopen-0.5.0-py3-none-any.whl[mcp]"
 fo init
 fo doctor --no-probe
 fo project add ./game --name game --test "python -m pytest -q"
@@ -142,7 +142,10 @@ A suggestion never executes by itself. Approve or reject in the dashboard, or us
 An invalid suggestion or a provider failure leaves the completed work intact.
 For an opt-in alternative, [authorize a bounded continuation](OPERATIONS.md)
 when starting a new batch. This lets the planner generate additional milestones
-before the final review and replaces the post-merge suggestion.
+before the final review and replaces the post-merge suggestion. In 0.5 the owner
+must supply an exact file list for those follow-ups. Use `objective_handoff` to
+find the current review after a stopped step and `run_status` to compare paths.
+Only the local owner can queue a [correction](OPERATIONS.md#verify-a-correction).
 
 ## Compare saved model results
 

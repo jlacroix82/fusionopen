@@ -172,6 +172,8 @@ def test_onboarding_and_native_hermes_role(project, monkeypatch):
 
 def test_daily_once_and_unknown_costs(project, monkeypatch):
     now = time.time()
+    # Keep the recorded completion inside the first snapshot even on slow CI disks.
+    monkeypatch.setattr(ledger.time, "time", lambda: now)
     monkeypatch.setattr(briefing.time, "localtime", lambda ts: time.struct_time((2026,12,14,7,5,0,0,0,0)))
     rid = ledger.new_run("game", "task", "standard", "single", "local")
     ledger.update_run(rid, status="ready", finished=now)

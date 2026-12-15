@@ -243,7 +243,9 @@ def draft(project, capability, need, criteria, *, target=None, objective=None, r
                     raise ValueError("request key already used")
                 return prior["id"]
         if run_id:
-            row = db.execute("select revision from jobs where id=? and project=? and state='done'",
+            row = db.execute("""select j.revision from jobs j join runs r on r.id=j.id
+                                where j.id=? and j.project=? and j.state='done'
+                                and r.status in ('ready','checkpoint','merged')""",
                              (run_id, project)).fetchone()
             if row and row["revision"]:
                 revision = worktree.revision(p, row["revision"])

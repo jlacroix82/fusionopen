@@ -1,3 +1,3 @@
 """FusionOpen: one local harness for all your agent CLIs, API keys and local models."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

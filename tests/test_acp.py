@@ -118,7 +118,7 @@ def test_cascade_with_acp_worker_end_to_end(fo_home, fake_agents, repo):
         "limited": acp_worker("limit"),
         "acp": acp_worker("edit"),
     }, rules=[{"when": {"kind": "code"}, "pattern": "cascade", "workers": ["limited", "acp"]}])
-    main(["project", "add", str(repo), "--name", "demo", "--test", "grep -q edited app.txt"])
+    main(["project", "add", str(repo), "--name", "demo", "--test", "git grep -q -F edited -- app.txt"])
     cfg = config.load()
     plan = orchestrator.make_plan(cfg, "append a line", cfg.projects["demo"], effort="high")
     out = engine.execute(cfg, plan, cfg.projects["demo"], "append a line")

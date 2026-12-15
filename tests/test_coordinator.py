@@ -266,7 +266,7 @@ def test_old_ledger_can_be_opened_without_losing_history(fo_home):
     assert ledger.get_run("past")["status"] == "merged"
 
 
-def planned_batch(fo_home, monkeypatch, steps=None):
+def planned_batch(fo_home, monkeypatch, steps=None, response='{"step":"Add a regression test","files":["app.txt"]}'):
     import yaml
     from fusionopen.adapters import api_model, Result
 
@@ -278,7 +278,7 @@ def planned_batch(fo_home, monkeypatch, steps=None):
 
     def answer(cfg, worker, prompt, **kwargs):
         calls.append(prompt)
-        return Result("planner", True, '{"step":"Add a regression test"}')
+        return Result("planner", True, response)
 
     monkeypatch.setattr(api_model, "complete", answer)
     return create(planner="planner", steps=steps or ["First"], budget=3), calls
@@ -289,9 +289,9 @@ def test_generated_milestones_are_capped_reviewable_and_never_merge(lab, fo_home
     with pytest.raises(ValueError):
         objectives.start(oid, extra_steps=3)
     base = worktree.revision(lab.projects["demo"])
-    objectives.start(oid, extra_steps=1, minutes=30)
+    objectives.start(oid, extra_steps=1, minutes=30, followup_files=["app.txt"])
     assert queue.perform(queue.claim()).status == "checkpoint"
-    assert len(calls) == 1 and "app.txt" not in calls[0]
+    assert len(calls) == 1 and '"allowed_files": ["app.txt"]' in calls[0] and "edited" not in calls[0]
     second = queue.claim()
     assert second["task"] == "Add a regression test"
     out = queue.perform(second)
@@ -304,7 +304,7 @@ def test_generated_milestones_are_capped_reviewable_and_never_merge(lab, fo_home
 
 def test_deadline_returns_last_verified_candidate(lab, fo_home, monkeypatch):
     oid, calls = planned_batch(fo_home, monkeypatch)
-    first = objectives.start(oid, extra_steps=2)
+    first = objectives.start(oid, extra_steps=2, followup_files=["app.txt"])
     queue.perform(queue.claim())
     with ledger.db(write=True) as db:
         db.execute("update continuations set deadline=0")
@@ -317,8 +317,154 @@ def test_deadline_returns_last_verified_candidate(lab, fo_home, monkeypatch):
 
 def test_duplicate_planner_output_stops_cleanly(lab, fo_home, monkeypatch):
     oid, calls = planned_batch(fo_home, monkeypatch)
-    objectives.start(oid, extra_steps=2)
+    objectives.start(oid, extra_steps=2, followup_files=["app.txt"])
     queue.perform(queue.claim())
     assert queue.perform(queue.claim()).status == "ready"
     assert not queue.claim() and len(calls) == 2
     assert objectives.listing()[0]["continuation"]["reason"] == "invalid or repeated suggestion"
+
+
+def test_no_implicit_file_authority(lab, fo_home, monkeypatch):
+    oid, calls = planned_batch(fo_home, monkeypatch)
+    for files in (None, [], "app.txt", ["../app.txt"], ["*.gd"], ["tests/"], [".git/config"],
+                  ["x\\.env"], [".env"], ["a//b"], ["x", "X"], ["/root"], ["C:/a"], [False], ["x\n"]):
+        with pytest.raises(ValueError):
+            objectives.start(oid, extra_steps=1, followup_files=files)
+    with pytest.raises(ValueError):
+        objectives.start(oid, followup_files=["app.txt"])
+    assert not queue.claim() and not calls
+
+
+@pytest.mark.parametrize("response,reason", [
+    ('{"step":"In main.gd only, reimplement the label"}', "missing or invalid"),
+    ('{"step":"Edit the label","files":["main.gd"]}', "unapproved files"),
+    ('{"step":"Edit","files":["smoke.gd"],"files":["main.gd"]}', "invalid planner"),
+    ('{"step":"Edit","files":["../smoke.gd"]}', "invalid planner"),
+    ('{"step":null}', "planner finished"),
+])
+def test_planner_outside_test_scope_stops_before_dispatch(lab, fo_home, monkeypatch, response, reason):
+    from fusionopen import briefing
+
+    oid, calls = planned_batch(fo_home, monkeypatch, response=response)
+    first = objectives.start(oid, extra_steps=1, followup_files=["smoke.gd"])
+    assert queue.perform(queue.claim()).status == "ready"
+    assert not queue.claim() and len(calls) == 1 and "smoke.gd" in calls[0]
+    assert ledger.inbox()[0]["id"] == first
+    limit = briefing.report()["continuations"][0]
+    assert reason in limit["reason"] and limit["files"] == ["smoke.gd"]
+    assert reason in mcp_server.objective_handoff(oid)["STATE.md"]
+
+
+def test_misdeclared_edit_keeps_checkpoint_and_skips_tests(lab, fo_home, monkeypatch):
+    from fusionopen import team
+
+    oid, _ = planned_batch(fo_home, monkeypatch, response='{"step":"Add a score test","files":["smoke.gd"]}')
+    first = objectives.start(oid, extra_steps=1, followup_files=["app.txt", "smoke.gd"])
+    assert queue.perform(queue.claim()).status == "checkpoint"
+    second = queue.claim()
+    monkeypatch.setattr(engine, "_judge_tests", lambda *a: pytest.fail("out-of-scope revision was executed"))
+    assert queue.perform(second).status == "held"
+    run = mcp_server.run_status(second["id"])
+    assert not run["checks"] and "unapproved files" in run["summary"]
+    assert run["rule"]["files"] == ["smoke.gd"] and run["rule"]["changed"] == ["app.txt"]
+    assert ledger.inbox()[0]["id"] == first
+    assert objectives.listing()[0]["steps"] == ["First"]
+    assert objectives.listing()[0]["continuation"]["reason"] == "file restriction violated"
+    handoff = objectives.handoff(oid)
+    assert first in handoff["HANDOFF.md"] and "unapproved files" in handoff["STATE.md"]
+    with pytest.raises(RuntimeError):
+        engine.accept(config.load(), second["id"], force=True)
+    with pytest.raises(ValueError):
+        team.draft("demo", "sync-check", "test", "test", run_id=second["id"])
+    engine.accept(config.load(), first)
+    assert (lab.projects["demo"].path / "app.txt").read_text().count("edited") == 1
+
+
+def test_legacy_pending_generated_job_requires_new_approval(lab, fo_home, monkeypatch):
+    oid, _ = planned_batch(fo_home, monkeypatch)
+    first = objectives.start(oid, extra_steps=1, followup_files=["app.txt"])
+    assert queue.perform(queue.claim()).status == "checkpoint"
+    with ledger.db(write=True) as db:
+        db.execute("delete from milestone_rules")
+        db.execute("delete from followup_files")
+    assert not queue.claim()
+    assert ledger.inbox()[0]["id"] == first
+    assert objectives.listing()[0]["continuation"]["reason"] == "owner file approval required"
+
+
+def test_exact_diff_includes_intermediate_commits_and_rename_source(lab, repo):
+    from fusionopen import scope
+    project = lab.projects["demo"]
+    base = worktree.revision(project)
+    (repo / "other").write_text("bad")
+    worktree.commit_all(repo, "outside scope")
+    (repo / "other").unlink()
+    (repo / "app.txt").write_text("only final change")
+    worktree.commit_all(repo, "undo")
+    files, reason = scope.changes(project, base, worktree.revision(project), ["app.txt"])
+    assert files == ["app.txt", "other"] and "unapproved files" in reason
+    prior = worktree.revision(project)
+    (repo / "app.txt").rename(repo / "new name")
+    worktree.commit_all(repo, "rename")
+    files, reason = scope.changes(project, prior, worktree.revision(project), ["new name", "app.txt"])
+    assert files == ["app.txt", "new name"] and "deletion" in reason
+
+
+def corrected_commit(repo, parent, text):
+    worktree._git(repo, "switch", "-q", "--detach", parent)
+    try:
+        (repo / "app.txt").write_text(text)
+        worktree.commit_all(repo, "correct")
+        return worktree._git(repo, "rev-parse", "HEAD")
+    finally:
+        worktree._git(repo, "switch", "-q", "main")
+
+
+def test_owner_correction_rechecks_without_edit_or_merge(lab, repo):
+    oid = create(steps=["First"], reviewer="lgtm")
+    first = objectives.start(oid)
+    assert queue.perform(queue.claim()).status == "ready"
+    old = queue.get(first)["revision"]
+    stale = ledger.get_run(first)
+    fixed = corrected_commit(repo, old, "edited and corrected\n")
+    with pytest.raises(ValueError, match="directly"):
+        objectives.correct(oid, first, old, ["app.txt"])
+    with pytest.raises(ValueError, match="unapproved"):
+        objectives.correct(oid, first, fixed, ["smoke.gd"])
+    main(["objective", "correct", oid, "--run-id", first, "--revision", fixed, "--allow-file", "app.txt"])
+    assert not ledger.inbox()
+    with pytest.raises(ValueError):
+        objectives.correct(oid, first, fixed, ["app.txt"])
+    assert "Next milestone" not in objectives.handoff(oid)["HANDOFF.md"]
+    last = queue.perform(queue.claim())
+    assert last.status == "ready" and not queue.claim()
+    assert queue.get(first)["revision"] == old and ledger.get_run(first)["status"] == "checkpoint"
+    run = ledger.get_run(last.run_id)
+    assert run["rule"]["predecessor"] == first and run["rule"]["changed"] == ["app.txt"]
+    assert [a["role"] for a in run["attempts"]] == ["critique"]
+    assert run["checks"][0]["revision"] == fixed and run["checks"][0]["passed"]
+    assert (repo / "app.txt").read_text() == "hello\n"
+    assert objectives.listing()[0]["cursor"] == 1
+    with pytest.raises(RuntimeError):
+        objectives.decide(lab, stale, merge=True)
+    with pytest.raises(RuntimeError):
+        engine.accept(lab, first)
+    engine.accept(lab, last.run_id)
+    assert (repo / "app.txt").read_text() == "edited and corrected\n"
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_failed_or_cancelled_correction_restores_review(lab, repo, cancel):
+    oid = create(steps=["First"])
+    first = objectives.start(oid)
+    assert queue.perform(queue.claim()).status == "ready"
+    parent = queue.get(first)["revision"]
+    bad = corrected_commit(repo, parent, "regressed\n")
+    rid = objectives.correct(oid, first, bad, ["app.txt"])
+    if cancel:
+        queue.cancel(rid)
+    else:
+        assert queue.perform(queue.claim()).status == "held"
+    assert ledger.inbox()[0]["id"] == first and queue.get(first)["revision"] == parent
+    assert objectives.listing()[0]["state"] == "review"
+    assert first in objectives.handoff(oid)["HANDOFF.md"]

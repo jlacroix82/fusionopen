@@ -163,7 +163,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"id": objectives.create(**body)})
             if path == "/api/objective/start":
                 return self._send(200, {"id": objectives.start(body["id"], body.get("extra_steps", 0),
-                                                               body.get("minutes", 60))})
+                                                               body.get("minutes", 60),
+                                                               followup_files=body.get("followup_files"))})
+            if path == "/api/objective/correct":
+                return self._send(200, {"id": objectives.correct(body["id"], body["run_id"],
+                                                                 body["revision"], body["files"])})
             if path == "/api/objective/pause":
                 objectives.pause(body["id"], body["paused"])
                 return self._send(200, {"ok": True})

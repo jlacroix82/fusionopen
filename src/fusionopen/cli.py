@@ -192,6 +192,10 @@ def cmd_queue(a):
 
 
 def cmd_objective(a):
+    if a.followup_file and a.action != "start":
+        raise ValueError("use --followup-file when starting a batch")
+    if (a.allow_file or a.revision or a.run_id) and a.action != "correct":
+        raise ValueError("only correct takes --allow-file, --revision and --run-id")
     if a.action == "list":
         print(ledger.dumps(objectives.listing()))
     elif a.action == "create":
@@ -203,7 +207,9 @@ def cmd_objective(a):
     elif not a.id:
         raise ValueError("provide an objective id")
     elif a.action == "start":
-        print(objectives.start(a.id, a.extra_steps, a.minutes))
+        print(objectives.start(a.id, a.extra_steps, a.minutes, followup_files=a.followup_file))
+    elif a.action == "correct":
+        print(objectives.correct(a.id, a.run_id, a.revision, a.allow_file))
     elif a.action == "handoff":
         for filename, body in objectives.handoff(a.id).items():
             print(f"\n--- {filename} ---\n{body}")
@@ -408,7 +414,7 @@ def main(argv=None):
 
     s = sub.add_parser("objective", help="create a draft, approve work, or inspect progress")
     s.add_argument("action", choices=["list", "create", "start", "pause", "resume", "handoff",
-                                      "propose", "approve", "reject"])
+                                      "propose", "approve", "reject", "correct"])
     s.add_argument("id", nargs="?")
     s.add_argument("--goal")
     s.add_argument("--project", "-p")
@@ -418,6 +424,11 @@ def main(argv=None):
     s.add_argument("--partner")
     s.add_argument("--planner", help="API planner for suggestions or owner-authorized continuation")
     s.add_argument("--extra-steps", type=int, default=0, help="start only: authorize generated milestones inside batch budget")
+    s.add_argument("--followup-file", action="append", metavar="PATH",
+                   help="required with --extra-steps, repeat for each permitted relative file")
+    s.add_argument("--run-id", help="correct only: current review run")
+    s.add_argument("--revision", help="correct only: full Git ID of the single child commit to verify")
+    s.add_argument("--allow-file", action="append", metavar="PATH", help="correct only: exact file, repeat as needed")
     s.add_argument("--minutes", type=int, default=60, help="dispatch window for generated batches")
     s.add_argument("--reviewer")
     s.add_argument("--mode", choices=["supervised", "batch"], default="supervised")

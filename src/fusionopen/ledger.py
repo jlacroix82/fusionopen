@@ -95,6 +95,13 @@ create table if not exists continuations (
   objective text primary key, deadline real not null, initial integer not null,
   maximum integer not null, state text not null, reason text not null
 );
+create table if not exists followup_files (
+  objective text primary key, files text not null
+);
+create table if not exists milestone_rules (
+  job text primary key, kind text not null, files text not null, predecessor text not null,
+  correction text, changed text
+);
 create table if not exists briefings (day text primary key, created real not null, report text not null);
 """
 
@@ -146,12 +153,28 @@ def get_run(rid: str) -> dict | None:
         if not r:
             return None
         out = dict(r)
+        out["rule"] = rule(con, rid)
         out["checks"] = [dict(c) for c in con.execute(
             "select worker, revision, passed, detail from checks where run_id = ? order by id", (rid,))]
         out["attempts"] = [dict(a) for a in con.execute(
             "select worker, role, ok, rate_limited, verdict, substr(output, -2000) as output"
             " from attempts where run_id = ? order by id", (rid,))]
         return out
+
+
+def rule(con, rid):
+    row = con.execute("select * from milestone_rules where job=?", (rid,)).fetchone()
+    if row:
+        return dict(row) | {"files": json.loads(row["files"]),
+                            "changed": json.loads(row["changed"]) if row["changed"] else None}
+
+
+def continuations(con, limit=None):
+    sql = """select c.*, f.files from continuations c left join followup_files f
+             on c.objective=f.objective order by deadline desc"""
+    if limit is not None:
+        sql += " limit " + str(int(limit))
+    return [dict(r) | {"files": json.loads(r["files"]) if r["files"] else []} for r in con.execute(sql)]
 
 
 def list_runs(limit: int = 20, project: str | None = None) -> list[dict]:

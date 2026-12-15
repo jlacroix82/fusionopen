@@ -44,7 +44,7 @@ def report(hours=24, now=None):
                 union all select id,project,state,null from devices where state='pending' and created>?
                 union all select id,project,state,substr(proposal,1,300) from objectives
                 where state in ('draft','attention') or proposal is not null""", now-600),
-            "continuations": rows("""select * from continuations order by deadline desc limit 25"""),
+            "continuations": ledger.continuations(db, 25),
             "queued": db.execute("""select (select count(*) from jobs where state='queued')+
                              (select count(*) from handoffs where state='queued')""").fetchone()[0],
             "outputs": rows("""select id,name,project,size,digest,revision from artifacts

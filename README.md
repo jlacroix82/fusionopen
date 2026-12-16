@@ -82,6 +82,7 @@ The release workflow (`.github/workflows/release.yml`) does that on GitHub's hos
 push a tag that matches the version in `pyproject.toml` (for example `v0.1.0`) and it builds
 the wheel, sdist and every executable, smoke-tests each one, and publishes the Release.
 Run it by hand from the Actions tab to get the same files as build artifacts without a release.
+Packaging pull requests build and verify every platform without retaining duplicate binaries.
 
 ## Sign in and add keys
 

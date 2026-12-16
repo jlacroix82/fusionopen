@@ -25,6 +25,21 @@ def _post(url: str, body: dict, headers: dict, timeout: int) -> dict:
 
 def complete(cfg: Config, worker: Worker, prompt: str, system: str | None = None) -> Result:
     prov = cfg.providers[worker.provider]
+    if prov.get("kind") == "loopback":
+        from ..loopback import fetch
+        messages = ([{"role": "system", "content": system}] if system else []) + [
+            {"role": "user", "content": prompt}]
+        body = {"model": worker.model, "messages": messages, "stream": False}
+        try:
+            data = fetch(prov, "/chat/completions", body=body, timeout=worker.timeout)
+            choice = data["choices"][0]
+            output = choice["message"]["content"]
+            if (data.get("model", worker.model) != worker.model or not isinstance(output, str)
+                    or not output.strip() or choice.get("finish_reason") in ("length", "content_filter")):
+                raise ValueError("unexpected local response")
+            return Result(worker.name, True, output, meta={"usage": data.get("usage")})
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+            return Result(worker.name, False, "Local model request failed", rate_limited=getattr(exc, "code", 0) == 429)
     key = os.environ.get(prov["api_key_env"], "") if prov.get("api_key_env") else ""
     if prov.get("api_key_env") and not key:
         return Result(worker.name, False, f"{prov['api_key_env']} is not set")

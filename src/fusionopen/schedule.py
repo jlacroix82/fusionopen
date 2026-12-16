@@ -98,7 +98,7 @@ def run_one(item: dict) -> engine.Outcome:
     plan = make_plan(cfg, item["task"], project, effort=item.get("effort"), pattern=item.get("pattern"),
                      workers=item.get("workers"))
     audit.log("schedule_fired", id=item["id"], project=item["project"])
-    return coordinator.run_now(cfg, plan, project, item["task"])
+    return coordinator.run_now(cfg, plan, project, item["task"], lane="batch")
 
 
 def due(now: dt.datetime) -> list[dict]:

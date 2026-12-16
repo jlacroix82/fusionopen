@@ -93,6 +93,14 @@ def _run(cfg: Config, rid: str, name: str, prompt: str, workdir: Path | None, ro
         ledger.cool_down(name, COOLDOWN_SECONDS, res.output[-300:])
         audit.log("cooldown", run_id=rid, worker=name)
     ledger.add_attempt(rid, name, role, res.ok, res.rate_limited, None if res.ok else "error", res.output, t0)
+    usage = res.meta.get("usage")
+    if isinstance(usage, dict):
+        n = usage.get("total_tokens")
+        if n is None and all(type(usage.get(k)) is int for k in ("input_tokens", "output_tokens")):
+            n = usage["input_tokens"] + usage["output_tokens"]
+        if type(n) is int and 0 <= n <= 10**12:
+            with ledger.db(write=True) as con:
+                con.execute("update dispatch set tokens=coalesce(tokens,0)+?, calls=calls+1 where job=?", (n, rid))
     extra = {}
     if res.meta.get("transport") == "acp":
         calls = res.meta.get("tool_calls") or []
@@ -138,6 +146,9 @@ def _finish(cfg: Config, project: Project, rid: str, task: str, name: str, workd
                           summary=f"{msg}\n\n{summary}", finished=time.time())
         audit.log("blocked", run_id=rid, problems=problems)
         return Outcome(rid, "blocked", name, branch, f"{msg}\n\n{summary}")
+    if tests_passed is True:
+        with ledger.db(write=True) as con:
+            con.execute("update dispatch set verified=1 where job=?", (rid,))
     merge_now, why = policy.auto_merge_decision(cfg, project, branch, task, tests_passed)
     if merge_now:
         worktree.merge(project, branch)

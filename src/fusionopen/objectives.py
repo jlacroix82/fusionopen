@@ -363,6 +363,8 @@ def _record(cfg, job, project, name, branch, path, revision, summary, passed, ex
             con.execute("update continuations set state='stopped',reason=? where objective=?",
                         (reason or ("finished" if passed else "check failed"), obj["id"]))
         con.execute("update objectives set state=?,cursor=? where id=?", (state, obj["cursor"], obj["id"]))
+        if passed and status in ("ready", "checkpoint"):
+            con.execute("update dispatch set verified=1 where job=?", (rid,))
         con.execute("update jobs set state='done',revision=?,owner=null,note=? where id=?",
                     (revision, summary[:300], rid))
         con.execute("""update runs set status=?,winner=?,branch=?,workdir=?,summary=?,finished=?

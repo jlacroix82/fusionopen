@@ -26,7 +26,7 @@ def state() -> dict:
     workers = []
     for n, w in cfg.workers.items():
         row = {"name": n, "type": w.type, "tier": w.tier, "enabled": w.enabled,
-               "cooling": ledger.cooling(n), "detail": w.model or w.preset}
+               "pool": w.pool, "units": w.units, "cooling": ledger.cooling(n), "detail": w.model or w.preset}
         if w.type == "cli":
             row["installed"] = cli_agent.is_installed(w)
             row["transport"] = w.transport
@@ -55,7 +55,8 @@ def _start_task(body: dict) -> dict:
     workers = [w.strip() for w in (body.get("workers") or "").split(",") if w.strip()] or None
     rid = coordinator.request(config.load(), body["task"], body.get("project") or None,
                               workers=workers, effort=body.get("effort") or None,
-                              pattern=body.get("pattern") or None, key=body.get("key"))
+                              pattern=body.get("pattern") or None, key=body.get("key"),
+                              lane=body.get("lane", "interactive"))
     return {"started": True, "id": rid, "plan": coordinator.get(rid)["plan"]}
 
 
@@ -145,6 +146,10 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError("expected an object")
             cfg = config.load()
+            if path == "/api/cluster":
+                from . import cluster
+                cluster.configure(**body)
+                return self._send(200, {"ok": True})
             if path == "/api/team/pool":
                 fleet.set_pool(**body)
                 return self._send(200, {"ok": True})

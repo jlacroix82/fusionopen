@@ -85,6 +85,23 @@ create table if not exists handoff_specs (request text primary key, spec text no
 create table if not exists pools (
   name text primary key, capacity integer not null, reserved integer not null
 );
+create table if not exists cluster_limits (
+  name text primary key, day integer not null, night integer not null,
+  night_start integer not null, night_end integer not null, interactive integer not null,
+  ttl integer not null
+);
+create table if not exists cluster_reports (
+  name text primary key, available integer not null, observed real not null
+);
+create table if not exists dispatch (
+  job text primary key, lane text not null, shared integer not null,
+  claimed real, verified integer default 0, tokens integer, calls integer default 0
+);
+create table if not exists allocations (
+  job text not null, pool text not null, units integer not null, primary key(job,pool)
+);
+create index if not exists dispatch_time on dispatch(claimed);
+create index if not exists finished_time on runs(finished);
 create table if not exists artifacts (
   id text primary key, project text not null, kind text not null, name text not null,
   digest text not null, size integer not null, revision text, request text, turn text, created real not null

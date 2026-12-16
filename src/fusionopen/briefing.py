@@ -5,7 +5,7 @@ import json
 import math
 import time
 
-from . import config, fleet, ledger
+from . import cluster, config, fleet, ledger
 
 
 def report(hours=24, now=None):
@@ -49,7 +49,7 @@ def report(hours=24, now=None):
                              (select count(*) from handoffs where state='queued')""").fetchone()[0],
             "outputs": rows("""select id,name,project,size,digest,revision from artifacts
                 where kind!='source' and created between ? and ? order by created desc limit 30""", start, now),
-            "pools": fleet.pools(db), "workers": calls, "peers": remote,
+            "last_hour": cluster.metrics(db, now), "pools": fleet.pools(db, now), "workers": calls, "peers": remote,
             "estimated_usd": round(known, 4) if calls and missing < sum(r["attempts"] for r in calls) else None,
             "unpriced_attempts": missing,
             "cost_basis": "Configured estimates for local attempts only. Peer provider charges are unknown."

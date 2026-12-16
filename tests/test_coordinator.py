@@ -106,6 +106,7 @@ def test_batch_chains_commits_without_merging(lab):
         objectives.start(oid)
     job = queue.claim()
     assert job["id"] == first
+    assert job["lane"] == "batch"
     objectives.pause(oid, True)
     out = queue.perform(job)
     assert out.status == "checkpoint"
@@ -117,6 +118,7 @@ def test_batch_chains_commits_without_merging(lab):
     assert second["parent"] == queue.get(first)["revision"]
     out = queue.perform(second)
     assert out.status == "ready" and not queue.claim()
+    assert queue.snapshot()["last_hour"]["verified"] == 2
     assert len(ledger.inbox()) == 1
     app = lab.projects["demo"].path / "app.txt"
     assert app.read_text() == "hello\n"

@@ -14,6 +14,9 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Cluster scheduling in 0.6.** [Share a local inference pool](CLUSTERS.md)
+  across projects and paired workers. Protect interactive requests, expand
+  overnight capacity and stop new work when a capacity report expires.
 - **File limits in 0.5.** Choose the exact files a planner may change after your
   listed milestones pass. Inspect declared and actual changes, recover the last
   passing checkpoint, and verify a local correction before merging.
@@ -58,8 +61,8 @@ The executable has the dashboard built in. MCP support needs the pip install wit
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.5.0-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.5.0-py3-none-any.whl    # Windows
+pip install fusionopen-0.6.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.6.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,
@@ -79,6 +82,7 @@ The release workflow (`.github/workflows/release.yml`) does that on GitHub's hos
 push a tag that matches the version in `pyproject.toml` (for example `v0.1.0`) and it builds
 the wheel, sdist and every executable, smoke-tests each one, and publishes the Release.
 Run it by hand from the Actions tab to get the same files as build artifacts without a release.
+Packaging pull requests build and verify every platform without retaining duplicate binaries.
 
 ## Sign in and add keys
 

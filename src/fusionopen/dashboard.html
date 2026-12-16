@@ -77,11 +77,16 @@
   </div>
   <div id="queue" class="page" hidden>
     <div class="section-head"><div><h1>Task queue</h1><p>Pausing stops new assignments. Active workers can finish.</p></div><button id="dispatch"></button></div>
+    <section id="capacity" hidden><h2>Cluster capacity</h2>
+      <div id="cluster-load"></div>
+      <small id="throughput"></small>
+    </section>
     <section><h2>One-off task</h2>
       <form id="task" class="inline">
         <input name="task" aria-label="Task" placeholder="Fix the flaky login test" required>
         <select name="project" aria-label="Project"></select>
         <select name="effort" aria-label="Effort"><option value="">Default effort</option><option>standard</option><option>high</option><option>max</option></select>
+        <select name="lane" aria-label="Queue priority"><option value="interactive">Interactive</option><option value="batch">Batch</option></select>
         <input name="workers" aria-label="Workers" placeholder="Workers, optional">
         <button class="primary">Queue task</button>
       </form><small>One-off tasks use existing project policies, including any enabled auto-merge rules.</small>
@@ -136,7 +141,7 @@
         </details>
         <pre id="pair-command"></pre>
         <button id="copy-pair" disabled>Copy command</button>
-        <p>Run this on the other device with FusionOpen 0.5 installed. Confirm its code here within 10 minutes.</p>
+        <p>Run this on the other device with FusionOpen 0.6 installed. Confirm its code here within 10 minutes.</p>
         <div id="pending-devices"></div>
       </section><section><h2>Access &amp; connections</h2><p>Mapped devices are inventory only. Adding a label never grants file access, connects a remote service or reserves a GPU.</p>
         <p>Configured workers come from <code>config.yaml</code>. Check sign-in and model access on the coordinator with <code>fo doctor</code>.</p>
@@ -150,6 +155,23 @@
         <label>Reserved elsewhere<input name="reserved" type="number" min="0" max="65536" value="0" required></label>
         <button>Save capacity</button>
       </form>
+      <details id="cluster-settings"><summary>Set day and overnight limits</summary>
+        <p>Use a pool name from your worker configuration. Hours follow the coordinator’s local clock. Saving clears the previous capacity signal.</p>
+        <label>Edit existing limits<select id="cluster-editor"></select></label>
+        <form class="grid2" id="cluster-form">
+          <label>Pool name<input required name="name" placeholder="local" pattern="[a-z0-9][a-z0-9_\-]{0,39}"></label>
+          <label>Total slots<input name="capacity" type="number" min="1" max="128" value="32" required></label>
+          <label>Day limit<input name="day" type="number" min="0" max="128" value="8" required></label>
+          <label>Night limit<input name="night" type="number" min="0" max="128" value="16" required></label>
+          <label>Night starts (hour)<input name="night_start" type="number" min="0" max="23" value="22" required></label>
+          <label>Night ends (hour)<input name="night_end" type="number" min="0" max="23" value="7" required></label>
+          <label>Keep for interactive work<input name="interactive" type="number" min="0" max="128" value="2" required></label>
+          <label>External reservations<input name="reserved" type="number" min="0" max="128" value="0" required></label>
+          <label>Signal expires in seconds<input name="ttl" type="number" min="0" max="3600" value="0" required></label>
+          <small>Use 0 for manual limits. With a positive timeout, run fo cluster sample or report periodically. Missing signals stop new assignments.</small>
+          <button class="primary">Save cluster limits</button>
+        </form>
+      </details>
     </section>
     <section><h2>Paired devices</h2><div id="paired"></div></section>
     <section><h2>Configured workers</h2><div id="workers"></div></section>

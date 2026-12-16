@@ -47,21 +47,48 @@ def get(db, subject, *, device=False):
     return json.loads(row[0]) if row else (spec() if device else requirements())
 
 
-def _used(db):
-    used = {}
+def _usage(db):
+    used, batch = {}, {}
     for row in db.execute("""select s.spec from handoff_specs s join handoffs h on h.id=s.request
                             where h.state in ('reserved','running','uncertain')"""):
         need = json.loads(row[0])
         pool = need["pool"]
         used[pool] = used.get(pool, 0) + need["units"]
-    return used
+    batch.update(used)
+    for pool, lane, units in db.execute("""select a.pool, d.lane, sum(a.units)
+            from jobs j join allocations a on j.id=a.job join dispatch d on j.id=d.job
+            where j.state in ('running','uncertain','deciding') group by a.pool,d.lane"""):
+        used[pool] = used.get(pool, 0) + units
+        if lane == "batch":
+            batch[pool] = batch.get(pool, 0) + units
+    return used, batch
 
 
-def pools(db):
-    used = _used(db)
-    return [dict(p) | {"used": used.get(p["name"], 0),
-                       "free": p["capacity"] - p["reserved"] - used.get(p["name"], 0)}
-            for p in db.execute("select * from pools order by name")]
+def pools(db, now=None):
+    from . import cluster
+    used, batch = _usage(db)
+    policies = cluster.limits(db, time.time() if now is None else now)
+    rows = []
+    for row in db.execute("select * from pools order by name"):
+        p = dict(row)
+        name = p["name"]
+        p["used"] = used.get(name, 0)
+        available = p["capacity"] - p["reserved"]
+        if name in policies:
+            p.update(policies[name])
+            available = p["limit"] = min(p["limit"], available)
+            p["batch_used"] = batch.get(name, 0)
+            p["batch_free"] = max(0, min(available - p["used"],
+                                        available - p["interactive"] - p["batch_used"]))
+        p["free"] = max(0, available - p["used"])
+        rows.append(p)
+    return rows
+
+
+def write_pool(db, name, capacity, reserved):
+    if capacity < reserved + _usage(db)[0].get(name, 0):
+        raise ValueError("active or externally reserved work exceeds capacity")
+    db.execute("insert or replace into pools values(?,?,?)", (name, capacity, reserved))
 
 
 def set_pool(name, capacity, reserved=0):
@@ -69,9 +96,10 @@ def set_pool(name, capacity, reserved=0):
     integer(capacity)
     integer(reserved)
     with ledger.db(write=True) as db:
-        if capacity < reserved + _used(db).get(name, 0):
-            raise ValueError("active or externally reserved work exceeds capacity")
-        db.execute("insert or replace into pools values(?,?,?)", (name, capacity, reserved))
+        rule = db.execute("select * from cluster_limits where name=?", (name,)).fetchone()
+        if rule and not max(rule["day"], rule["night"], rule["interactive"]) <= capacity <= 128:
+            raise ValueError("change the cluster policy before resizing this pool")
+        write_pool(db, name, capacity, reserved)
 
 
 def compatible(device, need, capability):
@@ -85,7 +113,7 @@ def compatible(device, need, capability):
 def room(db, need):
     if not need["pool"]:
         return True
-    return any(p["name"] == need["pool"] and p["free"] >= need["units"] for p in pools(db))
+    return any(p["name"] == need["pool"] and p.get("batch_free", p["free"]) >= need["units"] for p in pools(db))
 
 
 def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb=0):

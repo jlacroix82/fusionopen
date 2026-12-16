@@ -8,13 +8,14 @@ import time
 import uuid
 from dataclasses import asdict
 
-from . import audit, config, engine, ledger
+from . import audit, cluster, config, engine, fleet, ledger
 from .orchestrator import PATTERNS, Plan, make_plan
 
 STALE = 90
 ACTIVE = ("running", "uncertain", "deciding")
 PUBLIC = """j.id, j.project, j.task, j.priority, j.created, j.objective, j.step, j.state,
-            j.note, j.heartbeat, j.revision, j.plan, r.status, r.branch, r.winner"""
+            j.note, j.heartbeat, j.revision, j.plan, r.status, r.branch, r.winner,
+            coalesce(d.lane,'interactive') lane, d.claimed, d.tokens, d.verified"""
 
 
 def fingerprint(cfg, project, workers):
@@ -23,7 +24,15 @@ def fingerprint(cfg, project, workers):
     if not workers or any(n not in allowed for n in workers):
         raise ValueError("worker missing, disabled or outside project permissions")
     providers = {allowed[n].provider for n in workers if allowed[n].provider}
-    record = [asdict(project) if project else None, [asdict(allowed[n]) for n in workers],
+
+    def spec(w):
+        data = asdict(w)
+        if not w.pool:  # Preserve already-approved 0.5 routes.
+            data.pop("pool")
+            data.pop("units")
+        return data
+
+    record = [asdict(project) if project else None, [spec(allowed[n]) for n in workers],
               {k: cfg.providers.get(k) for k in providers}, cfg.judge, cfg.raw.get("safety"),
               cfg.raw.get("auto_merge")]
     return hashlib.sha256(json.dumps(record, sort_keys=True, default=str).encode()).hexdigest()
@@ -39,21 +48,32 @@ def _public(row):
 
 def get(job_id):
     with ledger.db() as con:
-        row = con.execute(f"select {PUBLIC} from jobs j left join runs r on r.id=j.id where j.id=?",
+        row = con.execute(f"select {PUBLIC} from jobs j left join dispatch d on j.id=d.job left join runs r on r.id=j.id where j.id=?",
                           (job_id,)).fetchone()
         if not row:
             raise ValueError("unknown job")
-        return _public(row)
+        job = _public(row)
+        _annotate(con, [job])
+        return job
 
 
 def snapshot():
     with ledger.db() as con:
-        rows = con.execute(f"""select {PUBLIC} from jobs j left join runs r on r.id=j.id
+        rows = con.execute(f"""select {PUBLIC} from jobs j left join dispatch d on j.id=d.job left join runs r on r.id=j.id
             where j.state not in ('done','retired','cancelled') or r.status in ('ready','blocked') or j.id in
             (select id from jobs order by created desc limit 30)
             order by j.state in ('done','retired','cancelled'), j.priority desc, j.created desc""")
         jobs = [_public(r) for r in rows]
-        return {"jobs": jobs, "paused": _paused(con)}
+        _annotate(con, jobs)
+        return {"jobs": jobs, "paused": _paused(con), "last_hour": cluster.metrics(con)}
+
+
+def _annotate(con, jobs):
+    waiting = {row["id"]: reason for row, _, reason in _candidates(con)}
+    paused = _paused(con)
+    for j in jobs:
+        if j["state"] == "queued":
+            j["waiting_for"] = "Dispatch paused" if paused else waiting.get(j["id"], "Objective paused")
 
 
 def _paused(con):
@@ -68,13 +88,17 @@ def pause(hold: bool):
 
 
 def enqueue(con, project, plan, task, scope, *, key=None, priority=0, objective=None, step=None,
-            base=None, parent=None, schedule=None):
+            base=None, parent=None, schedule=None, lane="interactive", cfg=None):
     rid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:12]
     con.execute("""insert into jobs
         (id,request_key,project,workspace,task,plan,scope,priority,objective,step,base,parent,
          schedule,state,created) values(?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?)""",
         (rid, key, project.name if project else None, str(project.path.resolve()) if project else None,
          task, json.dumps(asdict(plan)), scope, priority, objective, step, base, parent, schedule, time.time()))
+    if schedule or (objective and con.execute(
+            "select 1 from objectives where id=? and mode='batch'", (objective,)).fetchone()):
+        lane = "batch"
+    cluster.register(con, cfg or config.load(), rid, plan, lane)
     return rid
 
 
@@ -88,9 +112,11 @@ def _existing(con, key, request_hash):
 
 
 def request(cfg, task, project=None, *, workers=None, effort=None, pattern=None, orchestrator=None,
-            key=None, priority=0):
+            key=None, priority=0, lane="interactive"):
     """Look up the caller's intent before re-planning. A retry can outlive a worker or a model."""
     payload = [task, project, workers, effort, pattern, orchestrator, priority]
+    if lane != "interactive":
+        payload.append(lane)
     digest = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
     if key is not None and (not isinstance(key, str) or not key.strip() or len(key) > 200):
         raise ValueError("invalid request key")
@@ -102,11 +128,13 @@ def request(cfg, task, project=None, *, workers=None, effort=None, pattern=None,
         raise ValueError(f"unknown project {project}")
     proj = cfg.projects.get(project)
     plan = make_plan(cfg, task, proj, effort=effort, pattern=pattern, workers=workers, orchestrator=orchestrator)
-    return submit(cfg, plan, proj, task, key=key, priority=priority, request_hash=digest)
+    return submit(cfg, plan, proj, task, key=key, priority=priority, request_hash=digest, lane=lane)
 
 
-def submit(cfg, plan, project, task, *, key=None, priority=0, occurrence=None, request_hash=None):
+def submit(cfg, plan, project, task, *, key=None, priority=0, occurrence=None, request_hash=None, lane="interactive"):
     """Submit once. Key reuse with a different payload is an error."""
+    if lane not in ("interactive", "batch"):
+        raise ValueError("choose the interactive or batch lane")
     if not task.strip() or type(priority) is not int or not -10 <= priority <= 10 or plan.pattern not in PATTERNS:
         raise ValueError("invalid task, priority (-10..10) or pattern")
     if plan.kind == "code" and not project:
@@ -117,6 +145,8 @@ def submit(cfg, plan, project, task, *, key=None, priority=0, occurrence=None, r
     with ledger.db(write=True) as con:
         if key and not request_hash:
             payload = [task, project.name if project else None, asdict(plan), priority]
+            if lane != "interactive":
+                payload.append(lane)
             request_hash = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
         if rid := _existing(con, key, request_hash):
             return rid
@@ -128,7 +158,7 @@ def submit(cfg, plan, project, task, *, key=None, priority=0, occurrence=None, r
                               ('queued','running','uncertain','deciding')""", (occurrence[0],)).fetchone():
                 return None
         rid = enqueue(con, project, plan, task, scope, key=key, priority=priority,
-                      schedule=occurrence[0] if occurrence else None)
+                      schedule=occurrence[0] if occurrence else None, lane=lane, cfg=cfg)
         if key:
             con.execute("update jobs set request_hash=? where id=?", (request_hash, rid))
         if occurrence:
@@ -180,28 +210,58 @@ def _expire_windows(con):
         con.execute("update objectives set state=? where id=?", ("review" if j["step"] else "draft", oid))
 
 
-def claim(job_id=None):
+def _candidates(con, job_id=None, *, pooled_only=False):
+    """Rank eligible projects and explain why any other assignments must wait."""
+    needs = cluster.requests(con)
+    pools = {p["name"]: p for p in fleet.pools(con)} if needs else {}
+    exclusive, shared, paths = set(), set(), set()
+    for r in con.execute("""select workspace,plan,d.shared from jobs j left join dispatch d on d.job=j.id
+                            where j.state in (?,?,?)""", ACTIVE):
+        (shared if r["shared"] else exclusive).update(json.loads(r["plan"])["workers"])
+        if r["workspace"] and not r["shared"]:
+            paths.add(r["workspace"])
+    cooling = {r[0] for r in con.execute("select worker from cooldowns where until>?", (time.time(),))}
+    rows = con.execute("""with turns as (
+        select project, max(d.claimed) last_turn,
+               sum(j.state in ('running','uncertain','deciding')) active
+        from dispatch d join jobs j on j.id=d.job where d.claimed is not null group by project
+        )
+        select j.*, coalesce(d.lane,'interactive') lane, d.shared
+        from jobs j left join objectives o on o.id=j.objective
+        left join dispatch d on d.job=j.id left join turns t on t.project is j.project
+        where j.state='queued' and (? is null or j.id=?)
+        and (j.objective is null or (o.paused=0 and o.state in ('active','planning')))
+        order by lane='batch', j.priority desc, coalesce(t.active,0), coalesce(t.last_turn,0),
+                 j.created,j.rowid""", (job_id, job_id))
+    for row in rows:
+        allocation = needs.get(row["id"], {})
+        if pooled_only and not allocation:
+            continue
+        plan = Plan(**json.loads(row["plan"]))
+        reason = ""
+        if not row["shared"] and row["workspace"] in paths:
+            reason = "Checkout busy"
+        elif cooling.intersection(plan.workers):
+            reason = "Worker cooling down"
+        elif exclusive.intersection(plan.workers) or (not row["shared"] and shared.intersection(plan.workers)):
+            reason = "Worker busy"
+        else:
+            reason = cluster.blocked(pools, allocation, row["lane"])
+        yield dict(row) | {"pooled": bool(allocation)}, plan, reason
+
+
+def claim(job_id=None, *, pooled_only=False):
     """Serialize across processes. An overdue heartbeat still holds every reservation."""
     with ledger.db(write=True) as con:
         _expire(con)
         _expire_windows(con)
         if _paused(con):
             return None
-        busy, paths = set(), set()
-        for r in con.execute("select workspace,plan from jobs where state in (?,?,?)", ACTIVE):
-            busy.update(json.loads(r["plan"])["workers"])
-            if r["workspace"]:
-                paths.add(r["workspace"])
-        busy.update(r[0] for r in con.execute("select worker from cooldowns where until>?", (time.time(),)))
-        rows = con.execute("""select j.* from jobs j left join objectives o on o.id=j.objective
-            where j.state='queued' and (? is null or j.id=?)
-            and (j.objective is null or (o.paused=0 and o.state in ('active','planning')))
-            order by j.priority desc, j.created""", (job_id, job_id))
-        for row in rows:
-            plan = Plan(**json.loads(row["plan"]))
-            if row["workspace"] in paths or busy.intersection(plan.workers):
+        for row, plan, reason in _candidates(con, job_id, pooled_only=pooled_only):
+            if reason:
                 continue
             token, now = uuid.uuid4().hex, time.time()
+            con.execute("update dispatch set claimed=? where job=?", (now, row["id"]))
             con.execute("update jobs set state='running',owner=?,heartbeat=? where id=?",
                         (token, now, row["id"]))
             con.execute("""insert into runs
@@ -288,8 +348,8 @@ def perform(job):
         pulse.join()
 
 
-def run_now(cfg, plan, project, task):
-    rid = submit(cfg, plan, project, task)
+def run_now(cfg, plan, project, task, *, lane="interactive"):
+    rid = submit(cfg, plan, project, task, lane=lane)
     job = claim(rid)
     if job:
         return perform(job)
@@ -316,12 +376,16 @@ class Runner(threading.Thread):
         active = []
         next_digest = 0
         while not self.stop_event.is_set():
-            active = [t for t in active if t.is_alive()]
+            active = [(t, pooled) for t, pooled in active if t.is_alive()]
             try:
-                while len(active) < self.slots and (job := claim()):
+                while len(active) < 128 + self.slots:
+                    ordinary = sum(not pooled for _, pooled in active)
+                    job = claim(pooled_only=ordinary >= self.slots)
+                    if not job:
+                        break
                     t = threading.Thread(target=perform, args=(job,), daemon=True)
                     t.start()
-                    active.append(t)
+                    active.append((t, job["pooled"]))
             except Exception as exc:
                 audit.log("dispatch_error", error=str(exc))
             if time.monotonic() >= next_digest:

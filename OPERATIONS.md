@@ -1,9 +1,9 @@
-# FusionOpen 0.5 · Operating a distributed team
+# FusionOpen 0.6 · Operating a distributed team
 
 Keep the coordinator database on local disk. Stop active jobs, back up the home
 directory, and update the coordinator and relay together. Update workers before
 using new roles. Existing projects, reviews and credentials remain in place.
-The 0.5 schema adds tables on first access. Drain all assignments before a
+The 0.6 schema adds tables on first access. Drain all assignments before a
 downgrade because 0.4 cannot enforce file limits or verify corrections. Review
 [the pairing guide](TEAMS.md) for HTTPS setup, credential handling and recovery.
 
@@ -120,6 +120,7 @@ Objects remain until managed by the operator. Monitor free space.
 
 ## Schedule scarce resources
 
+For [day and overnight limits](CLUSTERS.md), configure a cluster policy.
 Use **Network → Shared capacity** or `fo pool spark 8 --reserved 8` to mark
 eight units occupied externally. When the external job is confirmed finished,
 update it with `fo pool spark 8 --reserved 0`. Pair a trusted controller for

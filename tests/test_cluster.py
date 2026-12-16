@@ -155,23 +155,26 @@ def test_explicit_opt_in_cli_and_dashboard(lab, capsys):
 
 
 def test_loopback_probe_and_queue(lab, fo_home):
-    calls = []
+    calls, requests = [], []
 
     class Local(BaseHTTPRequestHandler):
-        def do_GET(self):
+        def reply(self, body):
             calls.append(self.path)
             self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
             if self.path == "/metrics":
-                self.wfile.write(b'vllm:num_requests_running{engine="0"} 5.0\nvllm:num_requests_waiting 0\n')
+                self.reply(b'vllm:num_requests_running{engine="0"} 5.0\nvllm:num_requests_waiting 0\n')
             else:
-                self.wfile.write(b'{"data":[{"id":"test"}]}')
+                self.reply(b'{"data":[{"id":"test"}]}')
 
         def do_POST(self):
-            calls.append(self.path)
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b'{"choices":[{"message":{"content":"result"}}],"usage":{"total_tokens":7}}')
+            # A close with unread request bytes can reset the socket on macOS.
+            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.reply(b'{"choices":[{"message":{"content":"result"}}],"usage":{"total_tokens":7}}')
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Local) as local:
         threading.Thread(target=local.serve_forever, daemon=True).start()
@@ -183,7 +186,9 @@ def test_loopback_probe_and_queue(lab, fo_home):
             assert calls == ["/v1/models", "/metrics"]
             submit(config.load())
             assert queue.perform(queue.claim()).status == "answered"
-            assert calls[-1] == "/v1/chat/completions"
+            assert calls == ["/v1/models", "/metrics", "/v1/chat/completions"]
+            assert requests == [{"model": "test", "messages": [
+                {"role": "user", "content": "What should we test?"}], "stream": False}]
         finally:
             local.shutdown()
     assert loopback.sample("lab", "model") == 0

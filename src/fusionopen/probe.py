@@ -65,6 +65,16 @@ def probe(cfg: Config, provider: str, model: str | None = None, timeout: int = 6
     prov = cfg.providers[provider]
     base = prov["base_url"].rstrip("/")
     res = ProbeResult(provider, base)
+    if prov.get("kind") == "loopback":
+        from .loopback import fetch
+        try:
+            data = fetch(prov, "/models", timeout=min(timeout, 10))
+            res.models = [m["id"] for m in data["data"]]
+            res.reachable = True
+            res.notes.append("metadata only, use fo cluster sample for readiness")
+        except (OSError, KeyError, TypeError, ValueError):
+            res.notes.append("local model list unavailable")
+        return res
     env = prov.get("api_key_env")
     key = os.environ.get(env, "") if env else ""
     if env and not key:

@@ -263,16 +263,56 @@ $("#remove-resource").onclick = async () => {
   }
 };
 function runLink(id) { return button("run",id,id,"link"); }
+function clusterView() {
+  const pools = data.team.pools.filter(p=>p.limit != null);
+  $("#capacity").hidden = !pools.length;
+  if (!pools.length) return;
+  render("#cluster-load",pools.map(p=>{
+    const time=h=>String(h).padStart(2,"0")+":00";
+    const signal=p.signal==="manual"?"Manual limits":p.signal==="online"?"Online":p.signal==="waiting"?"Awaiting signal":p.signal==="stale"?"Signal expired":"Draining";
+    const workers=data.workers.filter(w=>w.pool===p.name).map(w=>esc(w.name)).join(", ");
+    return '<div class="load-card"><div><div class="line"><strong>'+esc(p.name)+'</strong>'+
+      badge(signal,["manual","online"].includes(p.signal)?"ok":"warn")+'</div>'+
+      '<small>'+esc(p.period)+' · '+p.day+' by day · '+p.night+' from '+time(p.night_start)+' to '+time(p.night_end)+'</small>'+
+      '<small>'+(workers || "No local workers assigned")+'</small></div>'+
+      '<div><strong>'+(p.limit ? p.used+' of '+p.limit+' slots in use' : p.used+' active · admissions paused')+'</strong>'+
+      '<progress aria-label="Allocated cluster slots" max="'+Math.max(p.limit,p.used,1)+'" value="'+p.used+'"></progress>'+
+      '<small>'+p.free+' free · '+p.batch_free+' open for batch · '+p.interactive+' protected</small></div></div>';
+  }).join(""));
+  const stats=data.queue.last_hour;
+  $("#throughput").textContent="Last hour across projects · "+stats.verified+" verified · "+stats.answered+
+    " answered · "+stats.failed+" failed or held · "+(stats.tokens==null?"No token counts reported":
+    stats.tokens.toLocaleString()+" tokens reported in "+stats.measured_calls+" calls");
+}
+
+$("#cluster-editor").onchange=e=>{
+  const form=$("#cluster-form");
+  const p=data.team.pools.find(pool=>pool.name===e.target.value);
+  form.reset();
+  if (p) for (const field of form.elements) {
+    if (field.name && p[field.name] != null) field.value=p[field.name];
+  }
+};
+$("#cluster-form").onsubmit=async e=>{
+  e.preventDefault();
+  const form=e.target, policy=Object.fromEntries(new FormData(form));
+  for (const field in policy) if (field!=="name") policy[field]=Number(policy[field]);
+  const prior=data.team.pools.find(p=>p.name===policy.name);
+  if (prior && !confirm("Replace limits for "+policy.name+"? Check the external reservation and signal timeout before continuing.")) return;
+  if (await action("cluster",policy,"Limits saved")) $("#cluster-settings").open=false;
+};
+
 function tables() {
+  clusterView();
   const queued = data.queue.jobs.filter(j=>!["done","cancelled","retired"].includes(j.state));
   $("#count").textContent = queued.length || "";
   $("#dispatch").textContent = data.queue.paused ? "Resume dispatch" : "Pause dispatch";
   render("#jobs",table(data.queue.jobs,[
     ["Assignment",j=>(j.status?runLink(j.id):esc(j.id))+"<small>"+esc(j.task)+"</small>"],
-    ["Project",j=>esc(j.project || "—")],["Route",j=>esc(j.plan.workers.join(" → "))],
+    ["Project",j=>esc(j.project || "—")],["Route",j=>esc(j.plan.workers.join(" → "))+(j.waiting_for?"<small>"+esc(j.waiting_for)+"</small>":"")],
     ["Status",j=>badge(j.state==="done"?j.status:j.state)+(j.state==="uncertain"?
       "<small>Confirm worker exit before retiring this assignment with fo queue --confirm-stopped.</small>":"")],
-    ["Priority",j=>j.priority],["",j=>j.state==="queued"?button("cancel",j.id,"Cancel"):""]
+    ["Lane",j=>esc(j.lane)+"<small>Priority "+j.priority+"</small>"],["",j=>j.state==="queued"?button("cancel",j.id,"Cancel"):""]
   ],"No tasks submitted yet."));
   render("#inbox",table(data.inbox,[
     ["Task",r=>esc(r.task)],["Project",r=>esc(r.project)],["Status",r=>badge(r.status)],
@@ -658,9 +698,10 @@ $("#pool-form").onsubmit=async e=>{
 };
 function operationsView() {
   const pools=data.team.pools;
+  options($("#cluster-editor"),pools.map(p=>[p.name,p.name]),"New cluster");
   options($("#pair-pool"),pools.map(p=>[p.name,p.name]),"Unpooled");
   render("#pool-table",table(pools,[["Pool",p=>esc(p.name)],["Total",p=>p.capacity],["External",p=>p.reserved],
-    ["In use",p=>p.used],["Free",p=>badge(p.free,p.free?"ok":"warn")]],"No shared capacity limits yet."));
+    ["In use",p=>p.used],["Free",p=>badge(p.free,p.free?"ok":"warn")],["Batch",p=>p.batch_free??p.free]],"No shared capacity limits yet."));
   const store=data.storage;
   render("#storage-state",store.online?badge(bytes(store.free)+" free","ok"):badge("Offline","bad"));
   $("#storage-path").textContent=store.online?store.path+" · "+store.count+" objects including Git snapshots":"Check the configured volume.";
@@ -685,6 +726,7 @@ async function showBrief() {
     $("#brief-range").textContent=stamp(r.from)+" – "+stamp(r.through)+" · Saved daily at 07:00 coordinator time";
     const count=r.attention.length+r.review.length;
     const metrics=[[count,"Need a decision"],[r.queued,"Queued"],[r.workers.reduce((n,w)=>n+w.attempts,0),"Worker attempts"],
+      ...(r.last_hour ? [[r.last_hour.verified,"Verified in the last hour"]] : []),
       [r.estimated_usd===null?"Unknown":"$"+r.estimated_usd.toFixed(2),"Estimated local spend"]];
     const section=(name,content)=>"<section><h2>"+name+"</h2>"+content+"</section>";
     const jobs=[...r.review,...r.attention];

@@ -145,6 +145,9 @@ class Worker:
     acp_mode: str | None = None  # session mode to select after session/new (agent-specific id)
     acp_readonly_mode: str | None = None  # session mode for read-only runs (ask/review)
 
+    pool: str | None = None
+    units: int = 1
+
     @property
     def profile_dir(self) -> Path:
         return home() / "profiles" / (self.preset or self.name) / self.profile
@@ -209,6 +212,11 @@ def _worker(name: str, d: dict[str, Any]) -> Worker:
     if unknown:
         raise ValueError(f"worker {name}: unknown keys {sorted(unknown)}")
     w = Worker(name=name, **d)
+    if w.pool is not None:
+        from .fleet import label
+        label(w.pool)
+    if type(w.units) is not int or not 1 <= w.units <= 128 or (not w.pool and w.units != 1):
+        raise ValueError(f"worker {name}: use 1-128 units with a pool")
     if w.type not in ("cli", "api"):
         raise ValueError(f"worker {name}: type must be cli or api")
     if w.type == "cli" and not (w.preset or w.command or (w.transport == "acp" and w.acp_command)):

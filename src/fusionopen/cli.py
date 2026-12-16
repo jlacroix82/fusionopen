@@ -39,6 +39,10 @@ def cmd_doctor(a):
             prov = cfg.providers.get(w.provider, {})
             env = prov.get("api_key_env")
             extra = f"{w.provider}/{w.model}, " + (("key set" if os.environ.get(env) else f"{env} not set") if env else "no key needed")
+            if prov.get("api_key_file"):
+                extra = f"{w.provider}/{w.model}, credential file configured"
+        if w.pool:
+            extra += f", {w.units} slot(s) in {w.pool}"
         cool = " (cooling down)" if ledger.cooling(n) else ""
         print(f"[{state}] {n:18} {w.type:3} {w.tier:6} {extra}{cool}")
     print(f"\nprojects: {', '.join(cfg.projects) or 'none yet (fo project add <folder>)'}")
@@ -137,7 +141,7 @@ def cmd_run(a):
     if a.enqueue and not a.dry_run:
         print(coordinator.request(cfg, a.task, project.name if project else None, effort=a.effort,
                                   pattern=a.pattern, workers=a.workers.split(",") if a.workers else None,
-                                  orchestrator=a.orchestrator, key=a.key, priority=a.priority))
+                                  orchestrator=a.orchestrator, key=a.key, priority=a.priority, lane=a.lane))
         return
     plan = make_plan(cfg, a.task, project, effort=a.effort, pattern=a.pattern,
                      workers=a.workers.split(",") if a.workers else None, orchestrator=a.orchestrator)
@@ -150,7 +154,7 @@ def cmd_run(a):
         return
     if plan.kind == "code" and project is None:
         sys.exit("code tasks need a project: pass --project or run inside a registered folder")
-    out = coordinator.run_now(cfg, plan, project, a.task)
+    out = coordinator.run_now(cfg, plan, project, a.task, lane=a.lane)
     print(f"\nrun {out.run_id}: {out.status}" + (f" by {out.winner}" if out.winner else ""))
     if out.branch and out.status in ("ready", "blocked"):
         print(f"branch {out.branch}\n  review: fo diff {out.run_id}\n  merge:  fo accept {out.run_id}\n  drop:   fo discard {out.run_id}")
@@ -179,6 +183,18 @@ def cmd_coordinator(a):
         coordinator.Runner().run()
     except KeyboardInterrupt:
         pass
+
+
+def cmd_cluster(a):
+    from . import cluster, loopback
+    if a.action == "set":
+        cluster.configure(a.name, a.capacity, a.day, a.night, interactive=a.interactive,
+                          night_start=a.night_start, night_end=a.night_end, reserved=a.reserved, ttl=a.ttl)
+    elif a.action == "report":
+        cluster.report(a.name, a.available)
+    elif a.action == "sample":
+        loopback.sample(a.name, a.worker, metrics=a.metrics)
+    print(ledger.dumps(cluster.status()))
 
 
 def cmd_queue(a):
@@ -388,6 +404,7 @@ def main(argv=None):
     s.add_argument("--workers", "-w", help="comma list: skip planning and use these, in order")
     s.add_argument("--orchestrator", "-o", choices=["rules", "model"])
     s.add_argument("--dry-run", action="store_true", help="show the plan only")
+    s.add_argument("--lane", choices=("interactive", "batch"), default="interactive")
     s.add_argument("--enqueue", action="store_true", help="save and return the task ID without waiting")
     s.add_argument("--key", help="stable request key for --enqueue")
     s.add_argument("--priority", type=int, default=0, help="priority for --enqueue (-10..10)")
@@ -402,6 +419,27 @@ def main(argv=None):
     s = sub.add_parser("coordinator", help="dispatch durable work without a dashboard")
     s.add_argument("--once", action="store_true", help="run at most one eligible task and exit")
     s.set_defaults(fn=cmd_coordinator)
+
+    s = sub.add_parser("cluster", help="show scheduler capacity, signals and verified throughput")
+    s.set_defaults(fn=cmd_cluster)
+    commands = s.add_subparsers(dest="action")
+    commands.add_parser("status", help="inspect local and paired capacity")
+    c = commands.add_parser("set", help="configure a pool using coordinator-local hours")
+    c.add_argument("name")
+    for field in ("capacity", "day", "night"):
+        c.add_argument("--" + field, type=int, required=True)
+    c.add_argument("--interactive", type=int, default=1, help="slots protected from batch jobs")
+    c.add_argument("--reserved", type=int, default=0, help="slots for external users")
+    c.add_argument("--night-start", type=int, default=22)
+    c.add_argument("--night-end", type=int, default=7)
+    c.add_argument("--ttl", type=int, default=0, help="seconds before stale signals halt dispatch, 0 for manual")
+    c = commands.add_parser("report", help="supply a temporary ceiling including active work")
+    c.add_argument("name")
+    c.add_argument("--available", type=int, required=True)
+    c = commands.add_parser("sample", help="check a loopback model without generating tokens")
+    c.add_argument("name")
+    c.add_argument("--worker", required=True)
+    c.add_argument("--metrics", action="store_true", help="also require vLLM running and waiting gauges")
 
     s = sub.add_parser("queue", help="inspect and control persistent assignments")
     s.add_argument("id", nargs="?")

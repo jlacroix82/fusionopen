@@ -7,7 +7,7 @@ there is deliberately no accept tool.
 
 from __future__ import annotations
 
-from . import artifacts, briefing, config, coordinator, fleet, ledger, objectives, team, worktree
+from . import artifacts, briefing, cluster, config, coordinator, fleet, ledger, objectives, team, worktree
 from .orchestrator import make_plan
 
 try:  # mcp >= 2
@@ -75,11 +75,17 @@ def run_task(task: str, project: str | None = None, effort: str | None = None,
 @server.tool()
 def submit_task(task: str, request_key: str, project: str | None = None,
                 workers: list[str] | None = None, effort: str | None = None,
-                pattern: str | None = None, priority: int = 0) -> dict:
-    """Queue once and return the ID immediately. Requires fo coordinator or fo serve to dispatch."""
+                pattern: str | None = None, priority: int = 0, lane: str = "interactive") -> dict:
+    """Queue once with lane interactive or batch. Choose an explicit local worker for private jobs."""
     rid = coordinator.request(config.load(), task, project, effort=effort, workers=workers,
-                              pattern=pattern, key=request_key, priority=priority)
+                              pattern=pattern, key=request_key, priority=priority, lane=lane)
     return coordinator.get(rid)
+
+
+@server.tool()
+def cluster_status() -> dict:
+    """Read shared slots, signal freshness, interactive and batch queues and last-hour verification counts."""
+    return cluster.status()
 
 
 @server.tool()

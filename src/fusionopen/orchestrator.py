@@ -117,7 +117,8 @@ def plan_rules(cfg: Config, task: str, project: Project | None, effort: str,
             continue
         return Plan(kind, pattern, workers, effort, label, f"matched rule {rule.get('when')}", skipped)
     # No rule matched: every enabled worker that fits, cheap first.
-    names = sorted(cfg.enabled_workers(project), key=lambda n: cfg.workers[n].tier != "cheap")
+    names = sorted((n for n, w in cfg.enabled_workers(project).items() if not w.pool),
+                   key=lambda n: cfg.workers[n].tier != "cheap")
     pattern = "single" if effort == "standard" or kind != "code" else "cascade"
     workers = _finalize(cfg, kind, pattern, _available(cfg, project, names, kind, skipped, lenient=True), skipped)
     if not workers:
@@ -139,10 +140,10 @@ def plan_model(cfg: Config, task: str, project: Project | None, effort: str) -> 
     from .adapters.api_model import complete
 
     name = cfg.orchestrator.get("model")
-    if not name or name not in cfg.workers or cfg.workers[name].type != "api":
+    if not name or name not in cfg.workers or cfg.workers[name].type != "api" or cfg.workers[name].pool:
         return plan_rules(cfg, task, project, effort, label="rules (no planner model configured)")
     roster = [{"name": n, "type": w.type, "tier": w.tier, "model": w.model or w.preset}
-              for n, w in cfg.enabled_workers(project).items() if not ledger.cooling(n)]
+              for n, w in cfg.enabled_workers(project).items() if not w.pool and not ledger.cooling(n)]
     prompt = json.dumps({"task": task, "effort": effort, "workers": roster,
                          "project": project.name if project else None})
     res = complete(cfg, cfg.workers[name], prompt, system=PLANNER_SYSTEM)
@@ -153,6 +154,7 @@ def plan_model(cfg: Config, task: str, project: Project | None, effort: str) -> 
         pattern = data["pattern"] if data and data.get("pattern") in PATTERNS else None
         skipped: dict[str, str] = {}
         workers = _available(cfg, project, list(data.get("workers") or []), kind, skipped, lenient=True) if data else []
+        workers = [n for n in workers if not cfg.workers[n].pool]
         workers = _finalize(cfg, kind, pattern, workers, skipped) if pattern else []
         if not (pattern and workers):
             raise ValueError("planner returned no usable plan")

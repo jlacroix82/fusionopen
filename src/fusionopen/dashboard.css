@@ -10,6 +10,11 @@
 * {box-sizing:border-box; min-width:0}
 [hidden] {display:none!important}
 body {background:var(--bg); color:var(--ink); margin:0; font:14px/1.5 system-ui,sans-serif; overflow-wrap:anywhere}
+.load-card {display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:14px 0; border-bottom:1px solid var(--line)}
+.load-card progress {width:100%; display:block; height:10px; margin:9px 0; accent-color:var(--accent)}
+#throughput,#cluster-settings {display:block; margin-top:12px}
+#cluster-form {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(176px,100%),1fr)); gap:12px; align-items:end}
+@media (max-width:640px) {.load-card {grid-template-columns:1fr}}
 .wrap {max-width:1230px; margin:auto; padding:0 32px}
 header {background:var(--card); border-bottom:1px solid var(--line)}
 .bar,.brand,nav,.section-head,.between,.actions,.steps,.node,.inline,.line {display:flex; align-items:center; gap:10px}

@@ -52,6 +52,7 @@ function badge(text, style) {
   return '<span class="pill '+(style || tone[text] || "")+'">'+esc(text)+'</span>';
 }
 function page(id) {
+  if (id==="evidence") loadEvidence();
   if (id==="briefing") showBrief();
   all(".page").forEach(x => x.hidden = x.id !== id);
   all("[data-page]").forEach(x => x.classList.toggle("selected", x.dataset.page === id));
@@ -773,7 +774,7 @@ async function showBrief() {
       ],"No pending decisions.")+'<div class="actions"><button id="brief-inbox">Open inbox</button><button id="brief-goals">View objectives</button></div>')+
       section("Local work",table(r.local_results,[["Run",j=>runLink(j.id)],["Task",j=>esc(j.task)],["Result",j=>badge(j.status)]],"No finished runs in this period."))+
       section("Director decisions",table(r.directors||[],[["Run",j=>runLink(j.job)],["Assessment",j=>esc(j.assessment)],
-        ["Outcome",j=>esc(j.disposition)]],"No director reviews in this period."))+
+        ["Outcome",j=>esc(j.disposition)+(j.graded?"<small>"+j.matched+"/"+j.graded+" claims matched</small>":"")]],"No director reviews in this period."))+
       section("Remote work",table(r.remote_results,[["Project",j=>esc(j.project)+"<small>"+esc(j.capability)+"</small>"],
         ["Status",j=>badge(j.state)],["",j=>requestLink(j.id)]],"No remote updates in this period."))+
       '</div><aside>'+section("Worker usage",table(r.workers,[["Worker",w=>esc(w.worker)],["Attempts",w=>w.attempts],
@@ -789,6 +790,134 @@ async function showBrief() {
   } catch(e) { flash(e.message); }
 }
 $("#brief-refresh").onclick=$("#brief-mode").onchange=showBrief;
+// Evidence reads are explicit so idle dashboards never hash artifacts in the background.
+let evEpoch=0, photoURL, photoEpoch=0, evStatus;
+function clearPhoto() {
+  photoEpoch++;
+  if (photoURL) URL.revokeObjectURL(photoURL);
+  photoURL=null;
+}
+const plainMetric = s=>esc(s.replaceAll("_"," "));
+const displayNumber = n=>n.toLocaleString(undefined,{maximumFractionDigits:8});
+function evMessage(message) { $("#ev-result").innerHTML="<section>"+esc(message)+"</section>"; }
+function evOptions(select, builds) {
+  select.replaceChildren(...builds.map(n=>new Option(n?"Build "+n:"None",String(n))));
+}
+function evBaselines() {
+  const n=Number($("#ev-build").value);
+  evOptions($("#ev-base"),[...evStatus.builds.filter(b=>b<n).reverse(),0]);
+}
+async function loadEvidence() {
+  const epoch=++evEpoch;
+  clearPhoto();
+  $("#ev-reviews").replaceChildren();
+  $("#ev-controls").hidden=true;
+  evMessage("Reading experiment status…");
+  try {
+    const names=await api("evidence/status",{});
+    if (epoch!==evEpoch) return;
+    if (!names.length) return evMessage("Register a local experiment with fo evidence register NAME FOLDER to inspect builds here.");
+    const select=$("#ev-name"), current=select.value;
+    select.replaceChildren(...names.map(n=>new Option(n,n)));
+    if (names.includes(current)) select.value=current;
+    const status=await api("evidence/status",{name:select.value});
+    if (epoch!==evEpoch) return;
+    evStatus=status;
+    evOptions($("#ev-build"),[...status.builds].reverse());
+    evBaselines();
+    $("#ev-controls").hidden=false;
+    const t=status.telemetry;
+    $("#ev-live").textContent=[status.round?"Round "+status.round:null,status.phase,
+      t?(t.stale?"Telemetry stale":t.jobs+" jobs · "+t.requests+" requests · "+t.waiting+" waiting"):null,
+      status.updated, status.without_race_reports?.length?"No detailed report for builds "+status.without_race_reports.join(", "):null
+    ].filter(Boolean).join(" · ");
+    $("#ev-reviews").innerHTML="<section><h2>Director evaluations</h2>"+
+      (status.evaluations.length?status.evaluations.map(r=>"<article><div class='between'><strong>"+
+        esc(r.model||r.planner)+" · "+r.baseline+" → "+r.candidate+"</strong>"+
+        (r.total?badge(r.matched+"/"+r.total+" claims matched",r.matched===r.total?"ok":"warn"):badge(r.state))+
+        "</div><p>"+esc(r.assessment||"Awaiting review")+"</p><small>"+esc(r.objective)+
+        (r.challenged?" · Challenges "+esc(r.challenged):"")+"</small></article>").join(""):
+        "<p>No evaluated observations yet. Use fo evidence evaluate with a director draft to score its claims.</p>")+"</section>";
+    if (status.builds.length) await evCompare();
+    else evMessage("Waiting for the first completed build with a detailed report.");
+  } catch (e) {
+    if (epoch===evEpoch) {
+      $("#ev-controls").hidden=!$("#ev-name").options.length;
+      $("#ev-build").replaceChildren();
+      $("#ev-base").replaceChildren();
+      $("#ev-live").textContent="";
+      evMessage(e.message);
+    }
+  }
+}
+async function evCompare() {
+  const epoch=++evEpoch;
+  const name=$("#ev-name").value,baseline=Number($("#ev-base").value),candidate=Number($("#ev-build").value);
+  clearPhoto();
+  evMessage("Checking saved evidence…");
+  try {
+    const pair=baseline?await api("evidence/compare",{name,baseline,candidate}):
+      {candidate:await api("evidence/verify",{name,build:candidate}),deltas:{},incomparable:[]};
+    if (epoch!==evEpoch) return;
+    const a=pair.baseline, b=pair.candidate;
+    const columns=[["Measurement",k=>{
+      const m=Object.hasOwn(b.metrics,k)?b.metrics[k]:a.metrics[k];
+      return "<strong>"+plainMetric(k)+"</strong><small>"+plainMetric(m.protocol)+" · "+m.samples+
+        " × "+plainMetric(m.unit)+" · "+plainMetric(m.aggregation)+"</small>";
+    }]];
+    const value=(record,k)=>Object.hasOwn(record.metrics,k)?displayNumber(record.metrics[k].value):"—";
+    if (a) columns.push(["#"+baseline,k=>value(a,k)]);
+    columns.push(["#"+candidate,k=>value(b,k)]);
+    if (a) columns.push(["Change",k=>Object.hasOwn(pair.deltas,k)?
+      (pair.deltas[k]>0?"+":"")+displayNumber(pair.deltas[k]):"—"]);
+    const keys=[...new Set([...Object.keys(b.metrics),...Object.keys(a?.metrics||{})])];
+    const provenance = rec=>"<h3>Build "+rec.build+"</h3><code>"+esc(rec.sha256)+"</code><p>"+
+      rec.checks.map(esc).join(" · ")+"</p>";
+    const images=b.frame_digests.length && evStatus.local_frames;
+    $("#ev-result").innerHTML='<div class="columns"><div><section><div class="between"><h2>Build measurements</h2>'+
+      badge("Cross-checked","ok")+"</div><p>Saved records checked without rerunning the project.</p>"+
+      table(keys,columns)+(pair.incomparable.length?'<p class="warn">No comparable change for '+
+      pair.incomparable.map(plainMetric).join(", ")+". Check units, protocol, aggregation and sample count.</p>":"")+
+      '</section></div><aside>'+(images?'<section><div class="between"><h2>Candidate frames</h2>'+
+      '<select id="ev-index" aria-label="Frame"></select></div><img id="ev-photo" alt="Selected candidate capture" hidden>'+
+      '<small id="ev-caption"></small></section>':"")+
+      "<section><h2>Source checks</h2>"+(a?provenance(a):"")+provenance(b)+
+      (b.producer_frame_checks?"<p>Producer frame checks passed: "+b.producer_frame_checks.passed+
+        "/"+b.producer_frame_checks.examined+"</p>":"")+
+      "<p>Pixel scores are automated measurements. Visual quality needs a separate review.</p></section>"+
+      (b.previews?'<section><h2>Candidate previews</h2><p>Short trials are separate from the full race.</p>'+
+        table(b.previews,[["Trial",p=>esc(p.trial)],["Score",p=>displayNumber(p.score)],
+          ["P99 · ms",p=>displayNumber(p.p99_ms)],["Frames",p=>p.samples]])+"</section>":"")+
+      "</aside></div>";
+    if (images) {
+      const idx=$("#ev-index"), image=$("#ev-photo"), caption=$("#ev-caption");
+      idx.replaceChildren(...b.frame_digests.map((_,i)=>new Option("Frame "+(i+1),String(i))));
+      idx.onchange=async()=>{
+        clearPhoto();
+        const turn=photoEpoch,index=Number(idx.value);
+        image.hidden=true;
+        caption.textContent="Reading local frame…";
+        try {
+          const res=await fetch("/api/evidence/frame",{method:"POST",
+            headers:{"content-type":"application/json","x-fusionopen-token":TOKEN},
+            body:JSON.stringify({name,build:candidate,index,sha256:b.frame_digests[index]})});
+          if (!res.ok) throw new Error("Frame unavailable or changed. Refresh evidence.");
+          const blob=await res.blob();
+          if (epoch!==evEpoch || turn!==photoEpoch) return;
+          image.src=photoURL=URL.createObjectURL(blob);
+          image.hidden=false;
+          caption.textContent="Build "+candidate+" · SHA-256 "+b.frame_digests[index].slice(0,16)+"…";
+        } catch(e) {if(turn===photoEpoch) caption.textContent=e.message;}
+      };
+      await idx.onchange();
+    }
+  } catch(e) {if (epoch===evEpoch) evMessage("Verification stopped. "+e.message);}
+}
+$("#ev-build").onchange=()=>{evBaselines();evCompare();};
+$("#ev-base").onchange=evCompare;
+$("#ev-name").onchange=$("#ev-refresh").onclick=loadEvidence;
+$("#ev-pair").onsubmit=e=>{e.preventDefault();evCompare();};
+
 page("goals");
 refresh();
 setInterval(refresh,4000);

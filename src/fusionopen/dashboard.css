@@ -31,6 +31,22 @@ nav button.selected {background:var(--soft); color:var(--accent)}
 .decision {padding:16px 0 2px; margin-top:14px; border-top:1px solid var(--line)}
 .decision h3 {font-size:16px; margin-top:9px}
 .decision .line,.decision .actions {flex-wrap:wrap}
+#ev-pair {display:grid; grid-template-columns:2fr 1fr 1fr auto; align-items:end; gap:14px}
+#ev-pair label {margin:0}
+#ev-live {margin-top:15px; color:var(--muted)}
+#ev-result td:not(:first-child) {font-variant-numeric:tabular-nums; white-space:nowrap}
+#ev-result table {min-width:0}
+#ev-result code {font-size:12px; word-break:break-all}
+#ev-result h3 {margin-top:12px}
+#ev-photo {display:block; width:100%; border-radius:9px; margin:14px 0}
+#ev-result .between {gap:6px; flex-wrap:wrap}
+#ev-result small {white-space:normal}
+#ev-reviews article {border-top:1px solid var(--line); margin-top:14px; padding-top:12px}
+@media(max-width:680px) {
+  #ev-pair {grid-template-columns:1fr 1fr}
+  #ev-pair label:first-child, #ev-pair button {grid-column:1/-1}
+  #ev-result td,#ev-result th {padding:9px 4px; font-size:12px}
+}
 .decision p {white-space:pre-wrap}
 #pair-command {user-select:all}
 #team-summary .line {margin-top:12px; flex-wrap:wrap}

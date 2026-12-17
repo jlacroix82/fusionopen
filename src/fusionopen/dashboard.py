@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import (artifacts, audit, briefing, config, coordinator, director, engine, fleet, inventory,
+from . import (artifacts, audit, briefing, config, coordinator, director, engine, evidence, fleet, inventory,
                ledger, objectives, schedule, team, worktree)
 from .adapters import cli_agent
 
@@ -146,6 +146,15 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("expected an object")
+            if path == "/api/evidence/status":
+                return self._send(200, evidence.status(body["name"]) if body.get("name") else evidence.names())
+            if path == "/api/evidence/compare":
+                return self._send(200, evidence.compare(body["name"], body["baseline"], body["candidate"]))
+            if path == "/api/evidence/verify":
+                return self._send(200, evidence.verify(body["name"], body["build"]))
+            if path == "/api/evidence/frame":
+                data = evidence.frame(body["name"], body["build"], body["index"], body["sha256"])
+                return self._send(200, data, "image/png")
             cfg = config.load()
             if path == "/api/cluster":
                 from . import cluster

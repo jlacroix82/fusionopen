@@ -6,7 +6,7 @@ import re
 import time
 import uuid
 
-from . import audit, config, coordinator, director, engine, ledger, policy, scope, worktree
+from . import assessment, audit, config, coordinator, director, engine, ledger, policy, scope, worktree
 from .orchestrator import Plan
 
 
@@ -100,7 +100,7 @@ def _next(con, obj, cfg, project, base, parent):
                                base=base, parent=parent)
 
 
-def start(oid, extra_steps=0, minutes=60, *, followup_files=None, visual=False, observation=None):
+def start(oid, extra_steps=0, minutes=60, *, followup_files=None, visual=False, observation=None, evaluation=None):
     """A local owner can explicitly allow a bounded number of generated steps inside one batch."""
     cfg = config.load()
     with ledger.db() as con:
@@ -117,6 +117,8 @@ def start(oid, extra_steps=0, minutes=60, *, followup_files=None, visual=False, 
                         or type(minutes) is not int or not 1 <= minutes <= 1440):
         raise ValueError("use a new batch with an API planner, enough step budget and a 1–1440 minute window")
     directed = obj["mode"] == "director"
+    if evaluation is not None and (not directed or observation is None):
+        raise ValueError("evaluations require an observation")
     if not directed and (visual or observation is not None):
         raise ValueError("frames and observation require a director objective")
     if extra_steps:
@@ -130,6 +132,8 @@ def start(oid, extra_steps=0, minutes=60, *, followup_files=None, visual=False, 
             raise ValueError("only an unpaused draft can start")
         if directed:
             job_id = director.begin(con, cfg, project, obj, base, followup_files, minutes, visual, observation)
+            if evaluation is not None:
+                assessment.bind(con, obj, cfg, evaluation)
         elif extra_steps:
             con.execute("insert or replace into followup_files values(?,?)", (oid, json.dumps(followup_files)))
             con.execute("insert or replace into continuations values(?,?,?,?,'active','')",

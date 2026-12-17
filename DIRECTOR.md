@@ -70,6 +70,12 @@ assessment yourself. A successful response cannot prove a server used the image.
 
 ## Observe an existing build
 
+For a saved experiment with raw measurements, use [evidence evaluation](EVIDENCE.md)
+to check the inputs, record the comparison and score the director's numeric
+claims. The simpler workflow below accepts a caller's summary. In either case
+`checked: false` means the observation ran no project test of its own. It says
+nothing about tests performed by the build producer.
+
 Create a separate director draft as above. Instead of starting an editing
 session, pipe a small JSON object to `observe`. Include a build identifier.
 The registered project provides the route and planning scope. The measurements

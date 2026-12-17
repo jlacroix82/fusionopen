@@ -1,4 +1,4 @@
-# FusionOpen 0.7 · Pair your first worker
+# FusionOpen 0.8 · Pair your first worker
 
 One coordinator owns the local SQLite ledger, project briefs and approvals. Keep it
 on a trusted machine. Each remote device runs an outbound worker and chooses the

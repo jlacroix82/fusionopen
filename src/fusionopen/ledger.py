@@ -129,6 +129,13 @@ create table if not exists director_reviews (
   decision text not null, disposition text not null, created real not null
 );
 create index if not exists director_history on director_reviews(objective,seq);
+create table if not exists experiments (
+  name text primary key, folder text not null, format text not null, frames integer not null
+);
+create table if not exists review_sources (
+  objective text primary key, experiment text not null, baseline integer not null,
+  candidate integer not null, comparison text not null, challenged text
+);
 """
 
 

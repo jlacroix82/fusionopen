@@ -11,6 +11,7 @@ Every finished branch then goes through policy.py: hard floors, auto-merge rules
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 import time
@@ -55,11 +56,12 @@ class Outcome:
 
 # ---------- helpers ----------
 
-def _judge_tests(project: Project, workdir: Path) -> tuple[bool | None, str]:
+def _judge_tests(project: Project, workdir: Path, *, frame=None) -> tuple[bool | None, str]:
     """(passed, detail). passed is None when the project has no test command."""
     if not project.test:
         return None, "no test command configured"
-    proc = subprocess.run(project.test, shell=True, cwd=workdir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600)
+    env = dict(os.environ, FUSIONOPEN_FRAME=str(frame)) if frame else None
+    proc = subprocess.run(project.test, shell=True, cwd=workdir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600, env=env)
     tail = (proc.stdout + proc.stderr)[-3000:]
     return proc.returncode == 0, f"`{project.test}` exited {proc.returncode}\n{tail}"
 
@@ -86,9 +88,13 @@ def _judge_model(cfg: Config, task: str, diff_text: str) -> tuple[bool | None, s
 
 
 def _run(cfg: Config, rid: str, name: str, prompt: str, workdir: Path | None, role: str,
-         readonly: bool = False) -> Result:
+         readonly: bool = False, *, image=None) -> Result:
     t0 = time.time()
-    res = run_worker(cfg, cfg.workers[name], prompt, workdir, readonly=readonly)
+    if image is not None:
+        from .adapters.api_model import complete
+        res = complete(cfg, cfg.workers[name], prompt, image=image)
+    else:
+        res = run_worker(cfg, cfg.workers[name], prompt, workdir, readonly=readonly)
     if res.rate_limited:
         ledger.cool_down(name, COOLDOWN_SECONDS, res.output[-300:])
         audit.log("cooldown", run_id=rid, worker=name)

@@ -14,6 +14,9 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Technical director in 0.7.** [Start from a goal](DIRECTOR.md), review ranked
+  options and let the director reassess each tested change within your file,
+  time and step limits. Observe an existing build without assigning any edits.
 - **Cluster scheduling in 0.6.** [Share a local inference pool](CLUSTERS.md)
   across projects and paired workers. Protect interactive requests, expand
   overnight capacity and stop new work when a capacity report expires.
@@ -61,8 +64,8 @@ The executable has the dashboard built in. MCP support needs the pip install wit
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.6.0-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.6.0-py3-none-any.whl    # Windows
+pip install fusionopen-0.7.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.7.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,

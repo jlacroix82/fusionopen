@@ -45,6 +45,9 @@ def report(hours=24, now=None):
                 union all select id,project,state,substr(proposal,1,300) from objectives
                 where state in ('draft','attention') or proposal is not null""", now-600),
             "continuations": ledger.continuations(db, 25),
+            "directors": rows("""select objective,job,revision,worker,disposition,created,
+                              json_extract(decision,'$.assessment') assessment from director_reviews
+                              where created between ? and ? order by seq desc limit 25""", start, now),
             "queued": db.execute("""select (select count(*) from jobs where state='queued')+
                              (select count(*) from handoffs where state='queued')""").fetchone()[0],
             "outputs": rows("""select id,name,project,size,digest,revision from artifacts

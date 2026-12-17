@@ -96,7 +96,7 @@ def enqueue(con, project, plan, task, scope, *, key=None, priority=0, objective=
         (rid, key, project.name if project else None, str(project.path.resolve()) if project else None,
          task, json.dumps(asdict(plan)), scope, priority, objective, step, base, parent, schedule, time.time()))
     if schedule or (objective and con.execute(
-            "select 1 from objectives where id=? and mode='batch'", (objective,)).fetchone()):
+            "select 1 from objectives where id=? and mode in ('batch','director')", (objective,)).fetchone()):
         lane = "batch"
     cluster.register(con, cfg or config.load(), rid, plan, lane)
     return rid
@@ -193,7 +193,8 @@ def _expire_windows(con):
     rows = con.execute("""select j.*,c.initial,c.deadline from jobs j join continuations c on c.objective=j.objective
                          left join milestone_rules m on m.job=j.id
                          where j.state='queued' and c.state='active' and
-                         (c.deadline<=? or (j.step>=c.initial and m.job is null))""", (now,)).fetchall()
+                         (c.deadline<=? or (j.step>=c.initial and m.job is null
+                            and json_extract(j.plan,'$.pattern')!='direction'))""", (now,)).fetchall()
     for j in rows:
         oid = j["objective"]
         reason = "time limit" if j["deadline"] <= now else "owner file approval required"
@@ -332,6 +333,9 @@ def perform(job):
                 raise ValueError("configuration changed since submission, review the route and resubmit")
             if plan.pattern == "proposal":
                 return objectives.suggest(cfg, job)
+            if plan.pattern == "direction":
+                from . import director
+                return director.opening(cfg, project, job)
             if job["objective"]:
                 return objectives.execute(cfg, project, job)
             outcome = engine.execute(cfg, plan, project, job["task"], rid=rid)

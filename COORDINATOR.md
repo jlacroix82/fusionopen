@@ -1,4 +1,4 @@
-# FusionOpen 0.6 · Coordinator guide
+# FusionOpen 0.7 · Coordinator guide
 
 ## First run
 
@@ -13,7 +13,7 @@ Install the wheel with Python 3.11 or later in a dedicated environment. For a
 source checkout use `python -m pip install -e ".[mcp]"`. The MCP extra is optional.
 
 ```sh
-python -m pip install "fusionopen-0.6.0-py3-none-any.whl[mcp]"
+python -m pip install "fusionopen-0.7.0-py3-none-any.whl[mcp]"
 fo init
 fo doctor --no-probe
 fo project add ./game --name game --test "python -m pytest -q"
@@ -29,6 +29,8 @@ Keep a playtest in the acceptance criteria and inspect it before merging.
 1. In **Objectives**, choose the project, describe the outcome and define success.
 2. Put one task per line, in order. Supervised mode stops for review after each
    milestone. Batch mode automatically advances up to the step limit you approve.
+   To let a model plan and reassess each step, choose [Technical director](DIRECTOR.md)
+   and skip the milestone list.
 3. Select an implementation lead, optional rescue worker, independent reviewer
    and optional API worker for follow-up suggestions. Check which providers may
    see project data. Different worker names can still share a model or account.

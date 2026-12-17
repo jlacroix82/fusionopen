@@ -23,8 +23,13 @@ def _post(url: str, body: dict, headers: dict, timeout: int) -> dict:
         return json.loads(resp.read().decode())
 
 
-def complete(cfg: Config, worker: Worker, prompt: str, system: str | None = None) -> Result:
+def complete(cfg: Config, worker: Worker, prompt: str, system: str | None = None, *, image=None) -> Result:
     prov = cfg.providers[worker.provider]
+    if image is not None:
+        if prov.get("kind") != "loopback":
+            raise ValueError("frames require a loopback provider")
+        prompt = [{"type": "text", "text": prompt},
+                  {"type": "image_url", "image_url": {"url": "data:image/png;base64," + image}}]
     if prov.get("kind") == "loopback":
         from ..loopback import fetch
         messages = ([{"role": "system", "content": system}] if system else []) + [

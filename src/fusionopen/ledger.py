@@ -120,6 +120,15 @@ create table if not exists milestone_rules (
   correction text, changed text
 );
 create table if not exists briefings (day text primary key, created real not null, report text not null);
+create table if not exists director_sessions (
+  objective text primary key, visual integer not null, observation text
+);
+create table if not exists director_reviews (
+  seq integer primary key autoincrement, objective text not null, job text unique not null,
+  revision text not null, worker text not null, model text, evidence text not null,
+  decision text not null, disposition text not null, created real not null
+);
+create index if not exists director_history on director_reviews(objective,seq);
 """
 
 

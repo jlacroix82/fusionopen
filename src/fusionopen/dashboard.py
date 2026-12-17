@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import (artifacts, audit, briefing, config, coordinator, engine, fleet, inventory,
+from . import (artifacts, audit, briefing, config, coordinator, director, engine, fleet, inventory,
                ledger, objectives, schedule, team, worktree)
 from .adapters import cli_agent
 
@@ -26,6 +26,7 @@ def state() -> dict:
     workers = []
     for n, w in cfg.workers.items():
         row = {"name": n, "type": w.type, "tier": w.tier, "enabled": w.enabled,
+               "director": director.eligible(w), "vision": director.vision(cfg, w),
                "pool": w.pool, "units": w.units, "cooling": ledger.cooling(n), "detail": w.model or w.preset}
         if w.type == "cli":
             row["installed"] = cli_agent.is_installed(w)
@@ -169,7 +170,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/objective/start":
                 return self._send(200, {"id": objectives.start(body["id"], body.get("extra_steps", 0),
                                                                body.get("minutes", 60),
-                                                               followup_files=body.get("followup_files"))})
+                                                               followup_files=body.get("followup_files"),
+                                                               visual=body.get("visual", False))})
             if path == "/api/objective/correct":
                 return self._send(200, {"id": objectives.correct(body["id"], body["run_id"],
                                                                  body["revision"], body["files"])})

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from . import audit, config, coordinator, engine, ledger, objectives, policy, worktree
+from . import audit, config, coordinator, director, engine, ledger, objectives, policy, scope, worktree
 from .adapters import cli_agent
 from .orchestrator import make_plan
 
@@ -208,22 +209,32 @@ def cmd_queue(a):
 
 
 def cmd_objective(a):
-    if a.followup_file and a.action != "start":
-        raise ValueError("use --followup-file when starting a batch")
+    if a.followup_file and a.action not in ("start", "observe"):
+        raise ValueError("use --followup-file when starting or observing")
+    if a.visual and a.action != "start":
+        raise ValueError("--visual requires start")
     if (a.allow_file or a.revision or a.run_id) and a.action != "correct":
         raise ValueError("only correct takes --allow-file, --revision and --run-id")
     if a.action == "list":
         print(ledger.dumps(objectives.listing()))
     elif a.action == "create":
-        if not (a.goal and a.criteria and a.project and a.step and a.lead):
-            raise ValueError("create needs --goal, -p, --criteria, --step and --lead")
-        print(objectives.create(goal=a.goal, project=a.project, criteria=a.criteria, steps=a.step,
+        if not (a.goal and a.criteria and a.project and (a.step or a.mode == "director") and a.lead):
+            raise ValueError("create needs --goal, -p, --criteria, --lead and either --step or --mode director")
+        print(objectives.create(goal=a.goal, project=a.project, criteria=a.criteria, steps=a.step or [],
                                 lead=a.lead, partner=a.partner, reviewer=a.reviewer, budget=a.budget,
                                 mode=a.mode, priority=a.priority, request_key=a.key, planner=a.planner))
     elif not a.id:
         raise ValueError("provide an objective id")
     elif a.action == "start":
-        print(objectives.start(a.id, a.extra_steps, a.minutes, followup_files=a.followup_file))
+        print(objectives.start(a.id, a.extra_steps, a.minutes, followup_files=a.followup_file, visual=a.visual))
+    elif a.action == "observe":
+        raw = sys.stdin.read(8193)
+        if len(raw) > 8192:
+            raise ValueError("measurement record too large")
+        evidence = director.signals(json.loads(raw, object_pairs_hook=scope._unique))
+        print(objectives.start(a.id, minutes=a.minutes, followup_files=a.followup_file, observation=evidence))
+    elif a.action == "decisions":
+        print(ledger.dumps(director.report(a.id)))
     elif a.action == "correct":
         print(objectives.correct(a.id, a.run_id, a.revision, a.allow_file))
     elif a.action == "handoff":
@@ -452,7 +463,8 @@ def main(argv=None):
 
     s = sub.add_parser("objective", help="create a draft, approve work, or inspect progress")
     s.add_argument("action", choices=["list", "create", "start", "pause", "resume", "handoff",
-                                      "propose", "approve", "reject", "correct"])
+                                      "propose", "approve", "reject", "correct", "decisions", "observe"],
+                   help="observe reads a JSON measurement object on stdin and never queues an edit")
     s.add_argument("id", nargs="?")
     s.add_argument("--goal")
     s.add_argument("--project", "-p")
@@ -460,16 +472,17 @@ def main(argv=None):
     s.add_argument("--step", action="append", help="one milestone, repeat in order")
     s.add_argument("--lead")
     s.add_argument("--partner")
-    s.add_argument("--planner", help="API planner for suggestions or owner-authorized continuation")
+    s.add_argument("--planner", help="API planner or, in director mode, an eligible read-only CLI")
+    s.add_argument("--visual", action="store_true", help="director start only, request a test PNG for a loopback model")
     s.add_argument("--extra-steps", type=int, default=0, help="start only: authorize generated milestones inside batch budget")
     s.add_argument("--followup-file", action="append", metavar="PATH",
-                   help="required with --extra-steps, repeat for each permitted relative file")
+                   help="required for directors or --extra-steps, repeat for each permitted relative file")
     s.add_argument("--run-id", help="correct only: current review run")
     s.add_argument("--revision", help="correct only: full Git ID of the single child commit to verify")
     s.add_argument("--allow-file", action="append", metavar="PATH", help="correct only: exact file, repeat as needed")
     s.add_argument("--minutes", type=int, default=60, help="dispatch window for generated batches")
     s.add_argument("--reviewer")
-    s.add_argument("--mode", choices=["supervised", "batch"], default="supervised")
+    s.add_argument("--mode", choices=["supervised", "batch", "director"], default="supervised")
     s.add_argument("--budget", type=int, default=1)
     s.add_argument("--priority", type=int, default=0)
     s.add_argument("--key")

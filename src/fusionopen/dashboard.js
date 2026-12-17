@@ -71,6 +71,7 @@ function options(select, items, first) {
 
 // Setup reflects the registered project and allowed workers. No probe or model request on page load.
 const selectedProject = () => data.projects.find(p=>p.name===f.project.value);
+const directed = () => f.mode.value === "director";
 function route() {
   const p = selectedProject();
   const eligible = data.workers.filter(w => p?.workers.includes(w.name) && w.installed !== false);
@@ -79,7 +80,9 @@ function route() {
   options(f.lead, writers.map(item), "Choose an editor");
   options(f.partner, writers.filter(w=>w.name!==f.lead.value).map(item), "Stop and ask me");
   options(f.reviewer, eligible.filter(w=>![f.lead.value, f.partner.value].includes(w.name)).map(item), "Project checks only");
-  options(f.planner, eligible.filter(w=>w.type==="api").map(item), "Stop and wait for a proposal");
+  const planners = eligible.filter(w=> directed() ?
+    w.director && ![f.lead.value,f.partner.value,f.reviewer.value].includes(w.name) : w.type==="api");
+  options(f.planner, planners.map(item), directed()?"Choose a director":"Stop and wait for a proposal");
   $("#route-help").textContent = writers.length ?
     "The selected route is reserved for one assignment at a time. Sign-in and model access depend on the provider." :
     "No installed CLI worker is enabled for this project. Check fo doctor and the project allow-list.";
@@ -106,10 +109,11 @@ function showStep(n) {
     const values = [["Goal",f.goal.value],["Success criteria",f.criteria.value],
       ["Project check",selectedProject()?.test],["Implementation lead",f.lead.value],
       ["Rescue",f.partner.value || "Stop on failure"],["Review",f.reviewer.value || "Project checks only"],
-      ["After the last merge",f.planner.value ? "Request one suggestion from "+f.planner.value : "Wait"],
-      ["Steps before review",f.mode.value==="batch"?f.budget.value:"1"]];
+      directed()?["Technical director",f.planner.value]:["After the last merge",f.planner.value ? "Request one suggestion from "+f.planner.value : "Wait"],
+      ["Steps before review",f.mode.value==="supervised"?"1":f.budget.value]];
     $("#summary").innerHTML = values.map(([k,v])=>"<h3>"+k+"</h3><p>"+esc(v)+"</p>").join("")+
-      "<h3>Milestones</h3><ol>"+tasks().map(t=>"<li>"+esc(t)+"</li>").join("")+"</ol>";
+      (directed()?"<p>Review the director’s file and time limits before you start.</p>":
+        "<h3>Milestones</h3><ol>"+tasks().map(t=>"<li>"+esc(t)+"</li>").join("")+"</ol>");
   }
 }
 function wizard(open) {
@@ -121,10 +125,18 @@ const tasks = () => f.tasks.value.split("\n").map(t=>t.trim()).filter(Boolean);
 $("#new").onclick = () => wizard(true);
 $("#close-setup").onclick = () => wizard(false);
 $("#back").onclick = () => showStep(step-1);
-for (const sel of [f.project, f.lead, f.partner]) sel.onchange = route;
+for (const sel of [f.project, f.lead, f.partner, f.reviewer]) sel.onchange = route;
 f.mode.onchange = () => {
-  f.budget.disabled = f.mode.value !== "batch";
-  f.budget.value = f.budget.disabled ? 1 : Math.min(3,Math.max(2,tasks().length));
+  f.budget.disabled = f.mode.value === "supervised";
+  f.budget.max = directed()?10:50;
+  f.budget.value = f.budget.disabled ? 1 : directed()?3:Math.min(3,Math.max(2,tasks().length));
+  $("#fixed-steps").hidden = directed();
+  f.tasks.required = !directed();
+  f.planner.required = directed();
+  $("#planner-label").textContent = directed()?"Technical director":"Optional planner";
+  $("#planner-help").hidden = directed();
+  $("#director-help").hidden = $("#director-route").hidden = !directed();
+  route();
 };
 setup.onsubmit = async e => {
   e.preventDefault();
@@ -133,7 +145,7 @@ setup.onsubmit = async e => {
   }
   if (step < 3) return showStep(step+1);
   const result = await action("objective", {
-    goal:f.goal.value, criteria:f.criteria.value, project:f.project.value, steps:tasks(), mode:f.mode.value,
+    goal:f.goal.value, criteria:f.criteria.value, project:f.project.value, steps:directed()?[]:tasks(), mode:f.mode.value,
     lead:f.lead.value, partner:f.partner.value, reviewer:f.reviewer.value, planner:f.planner.value, priority:Number(f.priority.value),
     budget:Number(f.budget.value), request_key:setupKey
   }, "Draft saved. Start it when the route looks right.");
@@ -145,9 +157,11 @@ function goals() {
     const latest = data.queue.jobs.find(j=>j.objective===o.id);
     const current = o.state==="review" ? data.queue.jobs.find(j=>j.objective===o.id && j.status==="ready") : latest;
     const start = o.state==="draft" && !o.paused;
+    const director = o.mode==="director";
     const next = o.steps[o.cursor];
     let actions = button("handoff",o.id,"Handoff");
-    if (start) actions += button("start",o.id,"Start "+(o.mode==="batch"?"batch":"step"),"primary");
+    if (start) actions += director ? button("direct",o.id,"Set limits & start","primary") :
+      button("start",o.id,"Start "+(o.mode==="batch"?"batch":"step"),"primary");
     if (start && !o.cursor && o.mode==="batch" && o.planner && o.budget>o.steps.length)
       actions += button("continue-window",o.id,"Allow continuation");
     if (["active","draft","planning"].includes(o.state) || o.paused) actions += button("pause",o.id,o.paused?"Resume":"Pause");
@@ -155,17 +169,23 @@ function goals() {
     if (o.state==="review" && !o.paused && current?.revision) actions += button("correct",o.id,"Verify correction");
     if (latest?.status && current && latest.id!==current.id) actions += button("run",latest.id,"Inspect stopped step","link");
     return '<section><div class="line">'+badge(o.paused?"paused":o.state)+'<strong>'+esc(o.project)+'</strong> · '+
-      esc(o.mode==="batch"?"Up to "+o.budget+" steps per review":"Review every step")+'</div><h2 style="margin-top:12px">'+
-      esc(o.goal)+'</h2><p>'+esc(o.criteria)+'</p><progress value="'+o.cursor+'" max="'+o.steps.length+'"></progress>'+
-      '<small>'+o.cursor+' of '+o.steps.length+' steps verified · '+esc(o.lead)+(o.partner?" → "+esc(o.partner):"")+
-      (o.reviewer?" · Review by "+esc(o.reviewer):"")+(o.planner?" · Suggestion by "+esc(o.planner):"")+'</small>'+
+      esc(director?"Director · "+o.planner:o.mode==="batch"?"Up to "+o.budget+" steps per review":"Review every step")+'</div><h2 style="margin-top:12px">'+
+      esc(o.goal)+'</h2><p>'+esc(o.criteria)+'</p>'+
+      (o.state==="observed"?"<small>Advisory only · no edits assigned</small>":
+      '<progress value="'+o.cursor+'" max="'+(director?o.budget:o.steps.length)+'"></progress>'+
+      '<small>'+o.cursor+' of '+(director?o.budget:o.steps.length)+' steps verified · '+esc(o.lead)+(o.partner?" → "+esc(o.partner):"")+
+      (o.reviewer?" · Review by "+esc(o.reviewer):"")+(o.planner&&!director?" · Suggestion by "+esc(o.planner):"")+'</small>')+
+      (o.direction?'<h3>Assessment · '+esc(o.direction.disposition)+'</h3><p>'+esc(o.direction.assessment)+'</p>'+
+        (o.direction.priorities.length?'<details data-group="rank-'+esc(o.id)+'"><summary>Ranked options</summary><ol>'+
+          o.direction.priorities.map(x=>'<li>'+esc(x.step)+'<small>'+esc(x.verify)+' · '+esc(x.files.join(", "))+'</small></li>').join("")+
+          '</ol></details>':""):"")+
       (o.state==="review"?'<p>Review the tested changes before continuing.</p>':
        o.state==="attention"?'<p class="warn">'+esc(current?.note || "Inspect the previous assignment.")+'</p>':
        next?'<p>Next · '+esc(next)+'</p>':'')+
       (o.continuation?'<p class="hint">'+(o.continuation.state==="active"?
         'Up to '+o.continuation.maximum+' total steps · Dispatch until '+esc(stamp(o.continuation.deadline)):
-        'Follow-ups stopped · '+esc(o.continuation.reason||"finished"))+
-        (o.continuation.files?.length?'<small>Follow-up files · '+esc(o.continuation.files.join(", "))+'</small>':"")+'</p>':"")+
+        (director?"":"Follow-ups stopped · "+esc(o.continuation.reason||"finished")))+
+        (o.continuation.files?.length?'<small>'+(director?"Scope":"Follow-up files")+' · '+esc(o.continuation.files.join(", "))+'</small>':"")+'</p>':"")+
       '<details data-group="'+esc(o.id)+'"><summary>All milestones</summary><ol>'+
       o.steps.map((s,i)=>'<li>'+(i<o.cursor?"✓ ":"")+esc(s)+'</li>').join("")+'</ol></details>'+
       (o.proposal?'<div class="hint">Proposed next step<br>'+esc(o.proposal)+'<div class="actions">'+
@@ -372,6 +392,7 @@ document.addEventListener("click",async e=>{
     if (kind==="pause") await action("objective/pause",{id,paused:!o.paused});
     if (kind==="start") await action("objective/start",{id},"Authorized and queued");
     if (kind==="continue-window") continuation(o);
+    if (kind==="direct") directorWindow(o);
     if (kind==="correct") correction(o);
     if (["approve","reject"].includes(kind)) await action("objective/proposal",{id,task:o.proposal,approve:kind==="approve"});
     if (kind==="unschedule") await action("schedule/remove",{id});
@@ -673,6 +694,22 @@ function correction(o) {
     authorizeFiles("objective/correct",fields,{id:o.id,run_id:run.id,revision:fields.revision.value},"Correction queued for checks");
   };
 }
+function directorWindow(o) {
+  const local=data.workers.find(w=>w.name===o.planner)?.vision;
+  modal("Authorize technical director",'<h3>'+esc(o.goal)+'</h3><p>'+esc(o.planner)+' can select up to '+o.budget+
+    ' changes for '+esc(o.lead)+'. Decisions use passing checks and any FO_EVIDENCE measurements printed by the project. Provider charges may apply.</p>'+
+    '<form id="direct-window"><label>Dispatch window in minutes<input required type="number" name="minutes" value="60" min="1" max="1440"></label>'+
+    fileInput("Files allowed for every change")+
+    (local?'<label><input type="checkbox" name="visual"> Require visual review</label><small>The check must write a PNG to FUSIONOPEN_FRAME. The selected loopback model receives the image and must support vision.</small>':"")+
+    '<p>These limits apply to Git changes. Active work can finish after the deadline. Each merge needs your decision.</p>'+
+    '<div class="actions"><button class="primary">Authorize & start</button></div></form>');
+  $("#direct-window").onsubmit=async e=>{
+    e.preventDefault();
+    const fields=e.target.elements;
+    await authorizeFiles("objective/start",fields,{id:o.id,minutes:Number(fields.minutes.value),
+      visual:!!fields.visual?.checked},"Director started");
+  };
+}
 function continuation(o) {
   const max=Math.min(10,o.budget-o.steps.length);
   modal("Allow continuation",'<h3>'+esc(o.goal)+'</h3><p>Once all '+o.steps.length+' listed steps pass, '+esc(o.planner)+
@@ -735,6 +772,8 @@ async function showBrief() {
         ["Project",j=>esc(j.project)],["Status",j=>badge(j.state||j.status)],["Item",j=>esc(j.question||j.id)]
       ],"No pending decisions.")+'<div class="actions"><button id="brief-inbox">Open inbox</button><button id="brief-goals">View objectives</button></div>')+
       section("Local work",table(r.local_results,[["Run",j=>runLink(j.id)],["Task",j=>esc(j.task)],["Result",j=>badge(j.status)]],"No finished runs in this period."))+
+      section("Director decisions",table(r.directors||[],[["Run",j=>runLink(j.job)],["Assessment",j=>esc(j.assessment)],
+        ["Outcome",j=>esc(j.disposition)]],"No director reviews in this period."))+
       section("Remote work",table(r.remote_results,[["Project",j=>esc(j.project)+"<small>"+esc(j.capability)+"</small>"],
         ["Status",j=>badge(j.state)],["",j=>requestLink(j.id)]],"No remote updates in this period."))+
       '</div><aside>'+section("Worker usage",table(r.workers,[["Worker",w=>esc(w.worker)],["Attempts",w=>w.attempts],

@@ -1,10 +1,11 @@
-# FusionOpen 0.6 · Operating a distributed team
+# FusionOpen 0.7 · Operating a distributed team
 
 Keep the coordinator database on local disk. Stop active jobs, back up the home
 directory, and update the coordinator and relay together. Update workers before
 using new roles. Existing projects, reviews and credentials remain in place.
-The 0.6 schema adds tables on first access. Drain all assignments before a
-downgrade because 0.4 cannot enforce file limits or verify corrections. Review
+The 0.7 schema adds two director tables on first access. Drain all assignments
+before a downgrade. Earlier coordinators cannot enforce director decisions.
+Never share a ledger between active dispatchers of different versions. Review
 [the pairing guide](TEAMS.md) for HTTPS setup, credential handling and recovery.
 
 ## Connect a device through Jarvis

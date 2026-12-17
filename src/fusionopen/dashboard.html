@@ -43,11 +43,12 @@
             <fieldset hidden>
               <h2>What can continue while you’re away?</h2>
               <p>The queue lives on this computer. Approved tasks can run while chat is closed. If the computer goes offline, the queue waits.</p>
-              <label>Milestones, one task per line<textarea name="tasks" required rows="5" placeholder="Add controller movement&#10;Add a jump action&#10;Cover level restart with a regression test"></textarea></label>
-              <label>Approval policy<select name="mode"><option value="supervised">Review and merge after each step</option><option value="batch">Continue through tested steps, then review together</option></select></label>
+              <label>Approval policy<select name="mode"><option value="supervised">Review and merge after each step</option><option value="batch">Continue through tested steps, then review together</option><option value="director">Technical director chooses the next step after each check</option></select></label>
+              <label id="fixed-steps">Milestones, one task per line<textarea name="tasks" required rows="5" placeholder="Add controller movement&#10;Add a jump action&#10;Cover level restart with a regression test"></textarea></label>
+              <p id="director-help" hidden>Give the director a goal and up to ten edits. It ranks alternatives, assigns one change and reviews the evidence before continuing. Approve files and time when you start.</p>
               <div class="pair"><label>Steps per review<input type="number" value="1" name="budget" min="1" max="50" required disabled></label>
                 <label>Priority<select name="priority"><option value="0">Normal</option><option value="5">High</option><option value="-5">Low</option></select></label></div>
-              <p class="hint">A failed check stops progress. Only approved milestones can run. A lead can suggest another step after the last merge.</p>
+              <p class="hint">A failed check stops progress. You decide whether to merge the last passing candidate.</p>
             </fieldset>
             <fieldset hidden>
               <h2>Who should work on it?</h2>
@@ -57,8 +58,9 @@
               <small>After two different edits fail the same check, the rescue worker gets one attempt on the saved draft. The lead returns on the next milestone.</small>
               <label>Independent reviewer<select name="reviewer"></select></label>
               <small>A selected reviewer must return LGTM for the change to advance.</small>
-              <label>Optional planner<select name="planner"></select></label>
-              <small>Suggest a step after the final merge. For earlier follow-ups, leave room in the batch and choose Allow continuation at start. The planner receives the goal, criteria, milestone names and approved follow-up paths. Provider charges may apply.</small>
+              <label><span id="planner-label">Optional planner</span><select name="planner"></select></label>
+              <small id="planner-help">Suggest a step after the final merge. For earlier follow-ups, leave room in the batch and choose Allow continuation at start. The planner receives the goal, criteria, milestone names and approved follow-up paths. Provider charges may apply.</small>
+              <small id="director-route" hidden>Use a separate API model or read-only CLI. It receives your goal, criteria, file names, approved test measurements and recent assessments. Provider charges may apply.</small>
               <p id="route-help" class="hint"></p>
             </fieldset>
             <fieldset hidden>
@@ -141,7 +143,7 @@
         </details>
         <pre id="pair-command"></pre>
         <button id="copy-pair" disabled>Copy command</button>
-        <p>Run this on the other device with FusionOpen 0.6 installed. Confirm its code here within 10 minutes.</p>
+        <p>Run this on the other device with FusionOpen 0.7 installed. Confirm its code here within 10 minutes.</p>
         <div id="pending-devices"></div>
       </section><section><h2>Access &amp; connections</h2><p>Mapped devices are inventory only. Adding a label never grants file access, connects a remote service or reserves a GPU.</p>
         <p>Configured workers come from <code>config.yaml</code>. Check sign-in and model access on the coordinator with <code>fo doctor</code>.</p>

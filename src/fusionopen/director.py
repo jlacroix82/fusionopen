@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import audit, config, coordinator, engine, ledger, presets, scope, worktree
+from . import assessment, audit, config, coordinator, engine, ledger, presets, scope, worktree
 from .orchestrator import Plan
 
 
@@ -109,6 +109,9 @@ def history(con, oid, limit=12):
             for r in rows][::-1]
 
 
+OBSERVATION_SCOPE = "No project check run by this observation. External checks have separate provenance."
+
+
 def report(oid):
     with ledger.db() as con:
         row = con.execute("""select o.id,o.state,o.budget,o.cursor,s.visual,s.observation is not null observing
@@ -116,7 +119,13 @@ def report(oid):
             where o.id=? and o.mode='director'""", (oid,)).fetchone()
         if not row:
             raise ValueError("unknown director objective")
-        return dict(row) | {"reviews": history(con, oid)}
+        result = dict(row) | {"reviews": history(con, oid)}
+        if result["observing"]:
+            for review in result["reviews"]:
+                review["evidence"].setdefault("check_scope", OBSERVATION_SCOPE)
+                if "frame_sha256" in review["evidence"]:
+                    result["visual"] = 1
+        return result
 
 
 def begin(con, cfg, project, obj, base, files, minutes, visual, observation):
@@ -176,11 +185,18 @@ def assess(cfg, project, job, revision, *, detail=None, changed=None, image=None
     with ledger.db() as con:
         obj, session, reason = _guard(con, job, project, config.load())
         previous = history(con, obj["id"], 2)
+        binding = con.execute("select * from review_sources where objective=?", (obj["id"],)).fetchone()
     worker = cfg.workers[obj["planner"]]
     snapshot = {"revision": revision, "checked": detail is not None, "changed": changed or []}
     observing = session["observation"] is not None
     if observing:
         snapshot["reported"] = json.loads(session["observation"])
+        snapshot["check_scope"] = OBSERVATION_SCOPE
+    if binding is not None and not reason:
+        try:
+            image = assessment.prepare(binding, snapshot)
+        except ValueError:
+            reason = "experiment evidence missing, changed or invalid"
     if image:
         snapshot["frame_sha256"] = hashlib.sha256(image).hexdigest()
     if not reason and worktree.revision(project) != job["base"]:
@@ -201,13 +217,15 @@ def assess(cfg, project, job, revision, *, detail=None, changed=None, image=None
                                   "priorities": r["decision"]["priorities"]} for r in previous])
         try:
             with tempfile.TemporaryDirectory() as empty:
-                result = engine._run(cfg, job["id"], worker.name, INSTRUCTIONS + json.dumps(context),
+                instructions = INSTRUCTIONS + (assessment.INSTRUCTIONS if binding else "")
+                result = engine._run(cfg, job["id"], worker.name, instructions + json.dumps(context),
                                      Path(empty), "director", readonly=True,
                                      **({"image": base64.b64encode(image).decode()} if image else {}))
             if not result.ok:
                 reason = "director unavailable"
             else:
-                decision = parse(result.output, allowed, obj["steps"])
+                output = assessment.evaluate(result.output, snapshot) if binding else result.output
+                decision = parse(output, allowed, obj["steps"])
         except (ValueError, TypeError, RecursionError):
             reason = "invalid or out-of-scope director response"
         except Exception as exc:

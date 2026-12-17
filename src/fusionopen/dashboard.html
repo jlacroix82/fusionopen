@@ -15,6 +15,7 @@
       <button data-page="queue">Queue <span id="count"></span></button>
       <button data-page="team">Inbox <span id="team-count"></span></button>
       <button data-page="network">Network</button>
+      <button data-page="evidence">Evidence</button>
       <button data-page="briefing">Briefing</button>
       <button data-page="history">Activity</button>
     </nav>
@@ -143,7 +144,7 @@
         </details>
         <pre id="pair-command"></pre>
         <button id="copy-pair" disabled>Copy command</button>
-        <p>Run this on the other device with FusionOpen 0.7 installed. Confirm its code here within 10 minutes.</p>
+        <p>Run this on the other device with FusionOpen 0.8 installed. Confirm its code here within 10 minutes.</p>
         <div id="pending-devices"></div>
       </section><section><h2>Access &amp; connections</h2><p>Mapped devices are inventory only. Adding a label never grants file access, connects a remote service or reserves a GPU.</p>
         <p>Configured workers come from <code>config.yaml</code>. Check sign-in and model access on the coordinator with <code>fo doctor</code>.</p>
@@ -177,6 +178,22 @@
     </section>
     <section><h2>Paired devices</h2><div id="paired"></div></section>
     <section><h2>Configured workers</h2><div id="workers"></div></section>
+  </div>
+  <div id="evidence" class="page" hidden>
+    <div class="section-head"><div><h1>Experiment evidence</h1>
+      <p>Check saved builds against their source records and inspect director assessments.</p></div>
+      <button id="ev-refresh">Refresh</button></div>
+    <section id="ev-controls" hidden>
+      <form id="ev-pair">
+        <label>Experiment<select id="ev-name" required></select></label>
+        <label>Baseline<select id="ev-base"></select></label>
+        <label>Candidate<select id="ev-build" required></select></label>
+        <button class="primary">Check results</button>
+      </form>
+      <div id="ev-live" aria-live="polite"></div>
+    </section>
+    <div id="ev-result" aria-live="polite"></div>
+    <div id="ev-reviews"></div>
   </div>
   <div id="briefing" class="page" hidden>
     <div class="section-head"><div><h1>Morning briefing</h1><p id="brief-range">A daily snapshot is saved at 07:00 on the coordinator.</p></div>

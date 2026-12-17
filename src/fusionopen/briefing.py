@@ -46,7 +46,9 @@ def report(hours=24, now=None):
                 where state in ('draft','attention') or proposal is not null""", now-600),
             "continuations": ledger.continuations(db, 25),
             "directors": rows("""select objective,job,revision,worker,disposition,created,
-                              json_extract(decision,'$.assessment') assessment from director_reviews
+                              json_extract(decision,'$.assessment') assessment,
+                              json_extract(evidence,'$.evaluation.matched') matched,
+                              json_extract(evidence,'$.evaluation.total') graded from director_reviews
                               where created between ? and ? order by seq desc limit 25""", start, now),
             "queued": db.execute("""select (select count(*) from jobs where state='queued')+
                              (select count(*) from handoffs where state='queued')""").fetchone()[0],

@@ -10,7 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import audit, config, coordinator, director, engine, ledger, objectives, policy, scope, worktree
+from . import (assessment, audit, config, coordinator, director, engine, evidence,
+               ledger, objectives, policy, scope, worktree)
 from .adapters import cli_agent
 from .orchestrator import make_plan
 
@@ -206,6 +207,58 @@ def cmd_queue(a):
     elif a.confirm_stopped:
         coordinator.retire(a.confirm_stopped)
     print(ledger.dumps(coordinator.get(a.id) if a.id else coordinator.snapshot()))
+
+
+def cmd_evidence(a):
+    if a.operation == "register":
+        result = evidence.register(a.name, a.folder, a.format, a.local_frames)
+    elif a.operation == "status":
+        result = evidence.status(a.name) if a.name else {"experiments": evidence.names()}
+    elif a.operation == "verify":
+        result = evidence.verify(a.name, a.build)
+    elif a.operation == "visual":
+        result = evidence.visual(a.name, a.build)
+    elif a.operation == "compare":
+        result = evidence.compare(a.name, a.baseline, a.candidate)
+    elif a.operation == "challenge":
+        result = assessment.challenge(a.name, a.baseline, a.candidate, evidence.decode(a.claims))
+    elif a.operation == "propose":
+        result = assessment.propose(a.name, a.build, a.hypothesis, a.change, a.metric, a.target,
+                                    evidence.decode(a.guardrails))
+    else:
+        result = {"job": assessment.start(a.objective, a.name, a.baseline, a.candidate, a.file, a.minutes,
+                                           a.challenge, a.frame)}
+    print(ledger.dumps(result))
+
+
+def evidence_commands(sub):
+    parent = sub.add_parser("evidence", help="verify, compare and evaluate saved experiments")
+    commands = parent.add_subparsers(dest="operation", required=True)
+    for op in ("register", "status", "verify", "visual", "compare", "challenge", "propose", "evaluate"):
+        p = commands.add_parser(op)
+        p.set_defaults(fn=cmd_evidence)
+        p.add_argument("name", nargs="?" if op == "status" else None)
+        if op == "register":
+            p.add_argument("folder")
+            p.add_argument("--format", choices=("portable", "godot-race"), default="portable")
+            p.add_argument("--local-frames", action="store_true", help="allow dashboard and loopback frame review")
+        if op in ("verify", "visual", "propose"):
+            p.add_argument("build", type=int)
+        if op in ("compare", "challenge", "evaluate"):
+            p.add_argument("baseline", type=int)
+            p.add_argument("candidate", type=int)
+        if op == "challenge":
+            p.add_argument("--claims", required=True, help="JSON object mapping candidate metrics to numbers")
+        if op == "propose":
+            for field in ("hypothesis", "change", "metric", "guardrails"):
+                p.add_argument("--" + field, required=True)
+            p.add_argument("--target", required=True, type=float)
+        if op == "evaluate":
+            p.add_argument("--objective", required=True, help="owner-approved director draft for observation only")
+            p.add_argument("--file", required=True, action="append", help="permitted recommendation path, repeatable")
+            p.add_argument("--minutes", type=int, default=30)
+            p.add_argument("--challenge", metavar="ID", help="prior evaluated objective for a second opinion")
+            p.add_argument("--frame", type=int, help="zero-based frame for a loopback API director")
 
 
 def cmd_objective(a):
@@ -540,6 +593,7 @@ def main(argv=None):
 
     from . import runner
     runner.commands(sub)
+    evidence_commands(sub)
     a = p.parse_args(argv)
     try:
         a.fn(a)

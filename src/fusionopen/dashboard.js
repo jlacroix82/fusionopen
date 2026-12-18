@@ -55,6 +55,7 @@ function page(id) {
   if (id==="evidence") loadEvidence();
   if (id==="briefing") showBrief();
   all(".page").forEach(x => x.hidden = x.id !== id);
+  if (id==="studio") loadBoard();
   all("[data-page]").forEach(x => x.classList.toggle("selected", x.dataset.page === id));
   window.scrollTo(0, 0);
 }
@@ -388,6 +389,12 @@ document.addEventListener("click",async e=>{
   try {
     if (kind==="edit") editor(data.resources.find(r=>r.id===id));
     if (kind==="run") await inspect(id);
+    if (kind==="item" && currentBoard?.id===id) boardItem(currentBoard);
+    if (kind==="studio-pause") await action("studio/pause",{board:id},"Dispatch paused. Claimed jobs can finish.");
+    if (kind==="studio-start" && currentBoard?.id===id && confirm("Start work on "+currentBoard.project+
+        " with the displayed workers and file limits? Configured routes may send code to their providers.")) {
+      await action("studio/start",{board:id},"Studio enabled");
+    }
     if (kind==="handoff") modal("Project handoff",Object.entries(await api("handoff/"+id)).map(
       ([name,body])=>"<h3>"+esc(name)+"</h3><pre>"+esc(body)+"</pre>").join(""));
     if (kind==="pause") await action("objective/pause",{id,paused:!o.paused});
@@ -427,6 +434,7 @@ async function refresh() {
     syncOptions();
     if (!initialized) { wizard(!data.objectives.length); initialized = true; }
     goals(); tables(); teamView();
+    loadBoard();
     render("#map",map(false)); render("#fullmap",map(true));
   } catch (error) {
     $("#service").textContent = "Disconnected";
@@ -781,6 +789,9 @@ async function showBrief() {
         ["Errors",w=>w.errors],["Time",w=>w.seconds+" s"]],"No completed calls.")+
         "<p>"+esc(r.cost_basis)+"</p><small>"+r.unpriced_attempts+" unpriced attempts</small>")+
       section("Device time",table(r.peers,[["Device",p=>esc(p.device)],["Turns",p=>p.turns],["Time",p=>p.seconds+" s"]],"No completed turns."))+
+      section("Studio boards",table(r.studios||[],[
+        ["Goal",b=>esc(b.goal)],["State",b=>badge(b.state)],["Integrated",b=>b.integrated+" / "+b.items],
+        ["Held",b=>b.held],["Git tip",b=>esc(b.head.slice(0,10))]],"No recent boards."))+
       section("Follow-up limits",table(r.continuations||[],[
         ["Objective",c=>esc(c.objective)],["Files",c=>esc(c.files?.join(", ")||"Unrecorded")],
         ["Status",c=>esc(c.reason||c.state)]],"No generated steps authorized."))+
@@ -917,6 +928,121 @@ $("#ev-build").onchange=()=>{evBaselines();evCompare();};
 $("#ev-base").onchange=evCompare;
 $("#ev-name").onchange=$("#ev-refresh").onclick=loadEvidence;
 $("#ev-pair").onsubmit=e=>{e.preventDefault();evCompare();};
+
+let boardRequest=0, currentBoard;
+const boardSelect=$("#board"), boardForm=$("#board-form"), itemForm=$("#item-form");
+const fields=boardForm.elements;
+function choices(name, items) {
+  return items.map(([id,label])=>'<label><input type="checkbox" name="'+name+'" value="'+esc(id)+'"> '+esc(label)+'</label>').join("");
+}
+function boardRoutes() {
+  const p=data.projects.find(p=>p.name===fields.project.value);
+  const workers=data.workers.filter(w=>p?.workers.includes(w.name) && w.installed!==false);
+  const describe=w=>[w.name,w.name+(w.detail?" · "+w.detail:"")];
+  render("#studio-editors",choices("editor",workers.filter(w=>w.type==="cli").map(describe))||
+    "<p>Choose a project with at least one installed CLI editor.</p>");
+  const editors=new FormData(boardForm).getAll("editor");
+  const read=workers.filter(w=>w.director && !editors.includes(w.name));
+  options(fields.reviewer,read.map(describe),"Choose a reviewer");
+  options(fields.scout,read.filter(w=>w.name!==fields.reviewer.value).map(describe),"Manual backlog");
+}
+$("#new-board").onclick=()=>{
+  if(!data) return;
+  boardForm.reset();
+  options(fields.project,data.projects.filter(p=>p.isolation==="worktree" && p.test).map(p=>[p.name,p.name]),"Choose a project");
+  boardRoutes();
+  $("#board-setup").showModal();
+};
+boardForm.onchange=boardRoutes;
+boardForm.onsubmit=async e=>{
+  e.preventDefault();
+  const d=new FormData(boardForm);
+  const result=await action("studio/create",{
+    project:d.get("project"), goal:d.get("goal"), criteria:d.get("criteria"),
+    files:d.get("files").split(/\r?\n/).filter(Boolean), editors:d.getAll("editor"),
+    reviewer:d.get("reviewer"), scout:d.get("scout")||null,
+    budget:Number(d.get("budget")), parallel:Number(d.get("parallel")), minutes:Number(d.get("minutes"))
+  });
+  if(result){
+    $("#board-setup").close();
+    boardSelect.value=result.id;
+    loadBoard();
+  }
+};
+itemForm.onsubmit=async e=>{
+  e.preventDefault();
+  const d=new FormData(itemForm);
+  const result=await action("studio/add",{bid:itemForm.dataset.bid, task:d.get("task"),files:d.getAll("file"),
+    after:d.getAll("after"),contest:d.get("contest")||null});
+  if(result) $("#item-setup").close();
+};
+function boardItem(b) {
+  itemForm.reset();
+  itemForm.dataset.bid=b.id;
+  render("#item-files",choices("file",b.files.map(p=>[p,p])));
+  render("#item-after",b.items.length?"<h3>Wait for</h3>"+choices("after",b.items.map(i=>[i.id,i.task])):"");
+  $("#item-setup").showModal();
+}
+function studioView(b) {
+  const running=b.state==="running", writable=["draft","paused","idle"].includes(b.state);
+  const n=b.items.filter(i=>i.state==="integrated").length;
+  const active=b.jobs.filter(j=>["queued","running","uncertain"].includes(j.state));
+  const name=id=>b.items.find(i=>i.id===id)?.task||"Discover work";
+  const limit=b.deadline?new Date(b.deadline*1000).toLocaleString():b.minutes+" min from start";
+  const stat=(key,value)=>'<div><small>'+esc(key)+'</small><strong>'+esc(value)+'</strong></div>';
+  const commands=(writable?button("item",b.id,"Add item"):"")+
+    (running?button("studio-pause",b.id,"Pause"):writable?button("studio-start",b.id,b.state==="draft"?"Start":"Resume","primary"):"");
+  const head='<section><div class="between"><div class="line">'+badge(b.state)+" "+esc(b.project)+
+    '</div><div class="actions">'+commands+'</div></div><h2>'+esc(b.goal)+'</h2><p>'+esc(b.criteria)+'</p>'+
+    '<div class="studio-stats">'+stat("Integrated",n+" / "+b.items.length)+stat("Edit attempts",b.attempts+" / "+b.budget)+
+    stat("Parallel limit",b.width+" / "+b.capacity)+stat("Reported tokens",b.tokens?.toLocaleString()??"—")+'</div>'+
+    '<small>'+esc(b.reason)+(b.unmetered?" · "+b.unmetered+" jobs without token counts":"")+'</small>'+
+    '<p>Time limit · '+esc(limit)+'</p><p>Approved files · '+esc(b.files.join(", "))+'</p>'+
+    b.memory.map(m=>'<p>Project note · '+esc(m.summary)+' · '+esc(m.source)+'</p>').join("")+
+    '<small>Private Git tip · <code>'+esc(b.head)+'</code></small></section>';
+  const roster=[...b.editors.map(n=>[n,"Editor"]),[b.reviewer,"Reviewer"],...(b.scout?[[b.scout,"Scout"]]:[])];
+  const people='<section><div class="between"><h2>Workers</h2>'+badge(active.length+" assigned")+'</div>'+
+    roster.map(([w,role])=>{
+      const j=active.find(j=>j.worker===w);
+      const waiting=j && data.queue.jobs.find(q=>q.id===j.job)?.waiting_for;
+      return '<article class="studio-person"><div class="between"><strong>'+esc(w)+'</strong>'+
+        badge(j?.state||"idle")+'</div><small>'+role+ (j?" · "+esc(name(j.item)):"")+
+        (waiting?" · "+esc(waiting):"")+'</small></article>';
+    }).join("")+'</section>';
+  const jobs=new Map(b.jobs.filter(j=>j.item && j.finished).map(j=>[j.item,j]));
+  const items='<section><h2>Work board</h2>'+ (b.items.map((i,k)=>{
+    const j=jobs.get(i.id);
+    const deps=i.requires.map(id=>"№ "+(b.items.findIndex(a=>a.id===id)+1));
+    return '<article class="studio-task"><div class="between"><small>№ '+(k+1)+(i.author?" · "+esc(i.author):"")+
+      '</small>'+badge(i.state,i.state==="integrated"?"ok":"")+'</div><strong>'+esc(i.task)+'</strong>'+
+      '<small>'+esc(i.files.join(", "))+'</small>'+
+      (deps.length?'<small>After '+deps.join(", ")+'</small>':"")+
+      (i.contest?'<small>Alternatives · '+esc(i.contest)+'</small>':"")+
+      (i.reason?'<p>'+esc(i.reason)+'</p>':"")+
+      (j?button("run",j.job,j.verified?"Inspect tests & changes":"Inspect last attempt","link"):"")+'</article>';
+  }).join("")||'<p>'+(b.scout?"The scout can propose the first task when you start.":"Add a task before starting.")+'</p>')+'</section>';
+  const events='<section><h2>Activity</h2>'+b.events.map(e=>
+    '<article class="studio-event"><div><small>'+esc(new Date(e.at*1000).toLocaleTimeString())+'</small></div>'+
+    '<div><strong>'+esc(e.kind)+(e.target?" → "+esc(e.target):"")+'</strong>'+
+    (e.item?" · № "+(b.items.findIndex(i=>i.id===e.item)+1):"")+
+    '<small>'+esc(e.detail)+'</small></div></article>').join("")+'</section>';
+  render("#board-view",head+'<div class="columns"><div>'+items+'</div><div>'+people+events+'</div></div>');
+}
+async function loadBoard() {
+  if(!data || $("#studio").hidden) return;
+  const request=++boardRequest;
+  const list=data.studios;
+  options(boardSelect,list.map(b=>[b.id,b.project+" · "+b.goal.slice(0,60)]),"Choose a board");
+  boardSelect.hidden=!list.length;
+  if(!list.length) return render("#board-view",'<section><h2>Coordinate your first parallel change</h2>'+
+    '<p>Choose a project, set file and time limits, then assign editors and a separate reviewer. Add your own tasks or let a scout propose work.</p></section>');
+  if(!boardSelect.value) boardSelect.value=list[0].id;
+  try {
+    const b=await api("studio/"+encodeURIComponent(boardSelect.value));
+    if(request===boardRequest) { currentBoard=b; studioView(b); }
+  } catch(error) {flash(error.message);}
+}
+boardSelect.onchange=loadBoard;
 
 page("goals");
 refresh();

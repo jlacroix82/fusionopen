@@ -15,7 +15,7 @@ from importlib import resources
 from urllib.parse import parse_qs, quote, urlparse
 
 from . import (artifacts, audit, briefing, config, coordinator, director, engine, evidence, fleet, inventory,
-               ledger, objectives, schedule, team, worktree)
+               ledger, objectives, schedule, studio, team, worktree)
 from .adapters import cli_agent
 
 TOKEN = secrets.token_urlsafe(24)
@@ -38,6 +38,7 @@ def state() -> dict:
         "projects": [{"name": p.name, "path": str(p.path), "test": p.test, "isolation": p.isolation,
                       "workers": list(cfg.enabled_workers(p))} for p in cfg.projects.values()],
         "queue": coordinator.snapshot(),
+        "studios": studio.listing(),
         "team": team.snapshot(),
         "storage": artifacts.status(),
         "artifacts": artifacts.listing(),
@@ -92,6 +93,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, data, "text/css" if path.endswith("css") else "text/javascript")
             if path == "/api/state":
                 return self._send(200, state())
+            if path.startswith("/api/studio/"):
+                return self._send(200, studio.report(path.rsplit("/", 1)[1]))
             if path == "/api/briefing":
                 return self._send(200, {"live": briefing.report(), "daily": briefing.latest()})
             if path.startswith("/api/team/request/"):
@@ -146,6 +149,16 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("expected an object")
+            if path == "/api/studio/create":
+                return self._send(200, {"id": studio.create(**body)})
+            if path == "/api/studio/add":
+                return self._send(200, {"id": studio.add(**body)})
+            if path == "/api/studio/pause":
+                studio.pause(body["board"])
+                return self._send(200, studio.report(body["board"]))
+            if path == "/api/studio/start":
+                studio.start(body["board"])
+                return self._send(200, studio.report(body["board"]))
             if path == "/api/evidence/status":
                 return self._send(200, evidence.status(body["name"]) if body.get("name") else evidence.names())
             if path == "/api/evidence/compare":

@@ -363,6 +363,8 @@ def discard(cfg: Config, rid: str) -> None:
     run = ledger.get_run(rid)
     if not run:
         raise RuntimeError(f"no run {rid}")
+    if run["pattern"] == "studio":
+        raise RuntimeError("studio revisions are retained for the board")
     if objectives.decide(cfg, run, merge=False) is not None:
         return
     if run["branch"]:

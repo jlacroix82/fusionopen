@@ -418,6 +418,68 @@ def cmd_mcp(a):
     serve(a.transport)
 
 
+def cmd_studio(a):
+    from . import studio
+    if a.action == "list":
+        result = studio.listing()
+    elif a.action == "create":
+        result = studio.create(a.project, a.goal, a.criteria, a.file, a.editor, a.reviewer,
+                               scout=a.scout, budget=a.budget, parallel=a.parallel, minutes=a.minutes,
+                               memory=a.memory)
+    elif a.action == "add":
+        result = studio.add(a.board, a.task, a.file, after=a.after, contest=a.contest)
+    elif a.action == "note":
+        result = studio.note(a.board, a.kind, a.detail, item=a.item, target=a.target)
+    elif a.action == "show":
+        result = studio.report(a.board, a.events)
+    else:
+        if a.action == "retry":
+            studio.retry(a.board, a.item)
+        elif a.action == "pause":
+            studio.pause(a.board)
+        else:
+            studio.start(a.board)
+        result = studio.report(a.board)
+    print(result if isinstance(result, str) else json.dumps(result, indent=2))
+
+
+def studio_commands(sub):
+    from . import studio
+    group = sub.add_parser("studio", help="coordinate parallel work on a bounded, reviewed Git branch")
+    group.set_defaults(fn=cmd_studio)
+    actions = group.add_subparsers(dest="action", required=True)
+    actions.add_parser("list")
+    p = actions.add_parser("create", help="draft an owner-scoped board")
+    p.add_argument("project")
+    p.add_argument("goal")
+    p.add_argument("--criteria", required=True)
+    p.add_argument("--editor", action="append", required=True)
+    p.add_argument("--reviewer", required=True)
+    p.add_argument("--scout", help="optional read-only worker for autonomous discovery")
+    p.add_argument("--memory", action="append", default=[], help="published project note ID to include")
+    p.add_argument("--file", action="append", required=True)
+    p.add_argument("--budget", type=int, default=8, help="maximum number of editor assignments")
+    p.add_argument("--parallel", type=int, default=2)
+    p.add_argument("--minutes", type=int, default=60)
+    for name in ("start", "pause", "retry", "show", "add", "note"):
+        p = actions.add_parser(name)
+        p.add_argument("board")
+        if name == "add":
+            p.add_argument("task")
+            p.add_argument("--file", required=True, action="append")
+            p.add_argument("--after", action="append", default=[])
+            p.add_argument("--contest", help="explicit alternatives, first passing candidate wins")
+        elif name == "note":
+            p.add_argument("kind", choices=studio.NOTES)
+            p.add_argument("detail")
+            p.add_argument("--target")
+            p.add_argument("--item")
+        elif name == "show":
+            p.add_argument("--events", type=int, default=50)
+        elif name == "retry":
+            p.add_argument("item")
+
+
 def main(argv=None):
     # Agent output can hold any Unicode; a legacy Windows console code page must not crash on it.
     for stream in (sys.stdout, sys.stderr):
@@ -593,6 +655,7 @@ def main(argv=None):
 
     from . import runner
     runner.commands(sub)
+    studio_commands(sub)
     evidence_commands(sub)
     a = p.parse_args(argv)
     try:

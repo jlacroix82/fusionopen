@@ -1,9 +1,12 @@
-# FusionOpen 0.8 · Operating a distributed team
+# FusionOpen 0.9 · Operating a distributed team
 
 Keep the coordinator database on local disk. Stop active jobs, back up the home
 directory, and update the coordinator and relay together. Update workers before
 using new roles. Existing projects, reviews and credentials remain in place.
-The 0.8 schema adds the experiment registry and review sources on first access.
+Version 0.9 adds [Studio](STUDIO.md) boards, items, assignments and events.
+No board or worker starts during migration. Keep older dispatchers stopped,
+including while a board has paused or uncertain work. Version 0.8 added the
+experiment registry and review sources on first access.
 Registration is optional. See [Experiment evidence](EVIDENCE.md). Drain all assignments
 before a downgrade. Earlier coordinators cannot enforce director decisions.
 Never share a ledger between active dispatchers of different versions. Review

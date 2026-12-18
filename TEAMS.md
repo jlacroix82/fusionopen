@@ -1,4 +1,8 @@
-# FusionOpen 0.8 · Pair your first worker
+# FusionOpen 0.9 · Pair your first worker
+
+For several editors on the same coordinator see [Studio](STUDIO.md). Peer
+messages there are advisory. Device pairing and remote execution still use
+the explicit approvals below.
 
 One coordinator owns the local SQLite ledger, project briefs and approvals. Keep it
 on a trusted machine. Each remote device runs an outbound worker and chooses the

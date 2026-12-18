@@ -121,7 +121,7 @@ def metrics(db, now=None):
     """Rolling hour of completed coordinator jobs. One verified result per tested winner."""
     now = time.time() if now is None else now
     row = db.execute("""select count(*) completed, count(case when d.verified=1 and r.status in
-                    ('ready','merged','checkpoint','discarded') then 1 end) verified,
+                    ('ready','merged','checkpoint','discarded','integrated') then 1 end) verified,
                     count(case when r.status='answered' then 1 end) answered,
                     count(case when r.status in ('failed','blocked','held') then 1 end) failed,
                     sum(d.tokens) tokens, coalesce(sum(d.calls),0) measured_calls

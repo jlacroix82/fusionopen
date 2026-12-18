@@ -12,6 +12,7 @@
     <strong class="brand"><span class="logo"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none"><path d="M8 6h10v10M6 8v10h10"/><rect x="2" y="2" width="8" height="8" rx="2"/><rect x="14" y="14" width="8" height="8" rx="2"/></svg></span>FusionOpen</strong>
     <nav aria-label="Workspace">
       <button data-page="goals">Objectives</button>
+      <button data-page="studio">Studio</button>
       <button data-page="queue">Queue <span id="count"></span></button>
       <button data-page="team">Inbox <span id="team-count"></span></button>
       <button data-page="network">Network</button>
@@ -179,6 +180,45 @@
     <section><h2>Paired devices</h2><div id="paired"></div></section>
     <section><h2>Configured workers</h2><div id="workers"></div></section>
   </div>
+  <div id="studio" class="page" hidden>
+    <div class="section-head">
+      <div><h1>Studio</h1><p>Parallel edits, independent review and a private integration branch.</p></div>
+      <div class="actions"><select id="board" aria-label="Work board"></select>
+        <button id="new-board" class="primary">New board</button></div>
+    </div>
+    <div id="board-view"></div>
+  </div>
+  <dialog id="board-setup">
+    <form id="board-form">
+      <div class="between"><h2>New work board</h2><button type="button" data-close>Cancel</button></div>
+      <label>Project<select required name="project"></select></label>
+      <small>Choose a Git project with worktree isolation and a test command.</small>
+      <label>Goal<input required name="goal" maxlength="2000"></label>
+      <label>Acceptance criteria<textarea required name="criteria" maxlength="2000" rows="2"></textarea></label>
+      <label>Approved files<textarea required name="files" placeholder="One exact relative path per line" rows="3"></textarea></label>
+      <h3>Editors</h3><div id="studio-editors"></div>
+      <div class="pair"><label>Independent reviewer<select name="reviewer" required></select></label>
+        <label>Task discovery<select name="scout"></select></label></div>
+      <small>Choose separate read-only routes. Reviewers receive diffs. Scouts can suggest new work within your file list.</small>
+      <div class="studio-limits">
+        <label>Edit attempts<input name="budget" required type="number" value="8" min="1" max="256"></label>
+        <label>Parallel edits<input name="parallel" required type="number" value="2" min="1" max="128"></label>
+        <label>Minutes<input name="minutes" required type="number" value="60" min="1" max="1440"></label>
+      </div>
+      <div class="foot between"><small>Nothing runs until you start.</small><button class="primary">Save draft</button></div>
+    </form>
+  </dialog>
+  <dialog id="item-setup">
+    <form id="item-form">
+      <div class="between"><h2>Add a work item</h2><button type="button" data-close>Cancel</button></div>
+      <label>Task<textarea name="task" required rows="3" maxlength="2000"></textarea></label>
+      <h3>Files for this item</h3><div id="item-files"></div>
+      <div id="item-after"></div>
+      <label>Alternative group <small>Optional. The first passing version wins within this group.</small>
+        <input name="contest" maxlength="80"></label>
+      <div class="foot"><button class="primary">Add item</button></div>
+    </form>
+  </dialog>
   <div id="evidence" class="page" hidden>
     <div class="section-head"><div><h1>Experiment evidence</h1>
       <p>Check saved builds against their source records and inspect director assessments.</p></div>

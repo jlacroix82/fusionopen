@@ -45,6 +45,13 @@ def report(hours=24, now=None):
                 union all select id,project,state,substr(proposal,1,300) from objectives
                 where state in ('draft','attention') or proposal is not null""", now-600),
             "continuations": ledger.continuations(db, 25),
+            "studios": rows("""select b.id,b.project,b.goal,b.state,b.reason,b.head,
+                         count(i.id) items,coalesce(sum(i.state='integrated'),0) integrated,
+                         coalesce(sum(i.state='held'),0) held from studios b
+                         left join studio_items i on i.studio=b.id
+                         where b.state in ('running','paused') or exists
+                           (select 1 from studio_events e where e.studio=b.id and e.at between ? and ?)
+                         group by b.id order by b.created desc limit 25""", start, now),
             "directors": rows("""select objective,job,revision,worker,disposition,created,
                               json_extract(decision,'$.assessment') assessment,
                               json_extract(evidence,'$.evaluation.matched') matched,

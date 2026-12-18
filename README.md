@@ -14,6 +14,10 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Studio in 0.9.** [Start a shared work board](STUDIO.md) for a single Git
+  project. Let a scout discover tasks, split independent edits across worktrees
+  and require a fresh integration test and separate review for each change.
+  Track dependencies, peer suggestions and worker replacements in the dashboard.
 - **Experiment evidence in 0.8.** [Compare saved builds](EVIDENCE.md), trace
   numbers to their test protocols, inspect local frames and score a director's
   claims. Six advisory MCP tools work without starting a new experiment.
@@ -67,8 +71,8 @@ The executable has the dashboard built in. MCP support needs the pip install wit
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.8.0-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.8.0-py3-none-any.whl    # Windows
+pip install fusionopen-0.9.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.9.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,

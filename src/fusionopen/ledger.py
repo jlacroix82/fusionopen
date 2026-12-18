@@ -136,6 +136,28 @@ create table if not exists review_sources (
   objective text primary key, experiment text not null, baseline integer not null,
   candidate integer not null, comparison text not null, challenged text
 );
+create table if not exists studios (
+  id text primary key, project text not null, goal text not null, criteria text not null,
+  files text not null, editors text not null, reviewer text not null, scout text, scope text not null,
+  base text not null, head text not null, state text not null, reason text not null, created real not null,
+  budget integer not null, capacity integer not null, width integer not null, minutes integer not null,
+  deadline real, discovered integer default 0, scout_done integer default 0, memory text not null
+);
+create table if not exists studio_items (
+  id text primary key, studio text not null, task text not null, files text not null,
+  requires text not null, contest text, state text not null, author text, candidate text,
+  integrated text, reason text not null default ''
+);
+create index if not exists studio_backlog on studio_items(studio,state);
+create table if not exists studio_jobs (
+  job text primary key, studio text not null, item text, role text not null, worker text not null
+);
+create index if not exists studio_work on studio_jobs(studio,role);
+create table if not exists studio_events (
+  seq integer primary key, studio text not null, at real not null, kind text not null,
+  item text, job text, target text, detail text not null
+);
+create index if not exists studio_log on studio_events(studio,seq);
 """
 
 

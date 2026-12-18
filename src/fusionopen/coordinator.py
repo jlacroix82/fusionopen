@@ -215,20 +215,22 @@ def _candidates(con, job_id=None, *, pooled_only=False):
     """Rank eligible projects and explain why any other assignments must wait."""
     needs = cluster.requests(con)
     pools = {p["name"]: p for p in fleet.pools(con)} if needs else {}
-    exclusive, shared, paths = set(), set(), set()
-    for r in con.execute("""select workspace,plan,d.shared from jobs j left join dispatch d on d.job=j.id
+    exclusive, shared, paths = set(), set(), {}
+    for r in con.execute("""select workspace,plan,d.shared,s.studio from jobs j left join dispatch d on d.job=j.id
+                            left join studio_jobs s on s.job=j.id
                             where j.state in (?,?,?)""", ACTIVE):
         (shared if r["shared"] else exclusive).update(json.loads(r["plan"])["workers"])
         if r["workspace"] and not r["shared"]:
-            paths.add(r["workspace"])
+            paths.setdefault(r["workspace"], set()).add(r["studio"])
     cooling = {r[0] for r in con.execute("select worker from cooldowns where until>?", (time.time(),))}
     rows = con.execute("""with turns as (
         select project, max(d.claimed) last_turn,
                sum(j.state in ('running','uncertain','deciding')) active
         from dispatch d join jobs j on j.id=d.job where d.claimed is not null group by project
         )
-        select j.*, coalesce(d.lane,'interactive') lane, d.shared
+        select j.*, coalesce(d.lane,'interactive') lane, d.shared, s.studio, b.state board_state, b.deadline
         from jobs j left join objectives o on o.id=j.objective
+        left join studio_jobs s on s.job=j.id left join studios b on b.id=s.studio
         left join dispatch d on d.job=j.id left join turns t on t.project is j.project
         where j.state='queued' and (? is null or j.id=?)
         and (j.objective is null or (o.paused=0 and o.state in ('active','planning')))
@@ -240,7 +242,10 @@ def _candidates(con, job_id=None, *, pooled_only=False):
             continue
         plan = Plan(**json.loads(row["plan"]))
         reason = ""
-        if not row["shared"] and row["workspace"] in paths:
+        holders = paths.get(row["workspace"])
+        if row["studio"] and (row["board_state"] != "running" or row["deadline"] <= time.time()):
+            reason = "Studio paused or expired"
+        elif not row["shared"] and holders and not (row["studio"] and holders == {row["studio"]}):
             reason = "Checkout busy"
         elif cooling.intersection(plan.workers):
             reason = "Worker cooling down"
@@ -253,9 +258,11 @@ def _candidates(con, job_id=None, *, pooled_only=False):
 
 def claim(job_id=None, *, pooled_only=False):
     """Serialize across processes. An overdue heartbeat still holds every reservation."""
+    from . import studio
     with ledger.db(write=True) as con:
         _expire(con)
         _expire_windows(con)
+        studio.expire(con)
         if _paused(con):
             return None
         for row, plan, reason in _candidates(con, job_id, pooled_only=pooled_only):
@@ -269,6 +276,8 @@ def claim(job_id=None, *, pooled_only=False):
                 (id,project,task,effort,pattern,orchestrator,status,created)
                 values(?,?,?,?,?,?,'running',?)""", (row["id"], row["project"] or "-", row["task"],
                                                     plan.effort, plan.pattern, plan.orchestrator, now))
+            if row["studio"]:
+                studio.claimed(con, row["id"])
             return dict(row) | {"owner": token, "plan": plan}
     return None
 
@@ -297,6 +306,8 @@ def retire(job_id):
 
 
 def _hold(con, job):
+    from . import studio
+    studio.interrupt(con, job["id"])
     con.execute("update continuations set state='stopped',reason='assignment held' where objective=? and state='active'",
                 (job["objective"],))
     state = "complete" if job["step"] is None else "attention"
@@ -336,6 +347,9 @@ def perform(job):
             if plan.pattern == "direction":
                 from . import director
                 return director.opening(cfg, project, job)
+            if plan.pattern == "studio":
+                from . import studio_work
+                return studio_work.execute(cfg, project, job)
             if job["objective"]:
                 return objectives.execute(cfg, project, job)
             outcome = engine.execute(cfg, plan, project, job["task"], rid=rid)
@@ -344,7 +358,7 @@ def perform(job):
         with ledger.db(write=True) as con:
             if con.execute("""update jobs set state='done',owner=null,note=?
                             where id=? and owner=?""", (outcome.summary[:300], rid, job["owner"])).rowcount:
-                if job["objective"]:
+                if job["objective"] or plan.pattern == "studio":
                     _hold(con, job)
         return outcome
     finally:

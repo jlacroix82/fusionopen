@@ -157,6 +157,30 @@ create table if not exists studio_events (
   seq integer primary key, studio text not null, at real not null, kind text not null,
   item text, job text, target text, detail text not null
 );
+create table if not exists swarms (
+  board text primary key, worker text not null, scope text not null, revision text not null,
+  state text not null, minutes integer not null, deadline real, created real not null
+);
+create table if not exists briefs (
+  board text not null, slot integer not null, item text not null, subject text not null,
+  role text not null, task text not null, prefix text not null, job text unique,
+  answer text, selected integer not null default 0, primary key(board,slot)
+);
+create table if not exists studio_meter (
+  job text primary key, elapsed_ms integer, input_tokens integer, cached_tokens integer, output_tokens integer
+);
+create table if not exists studio_files (
+  board text not null, artifact text not null, revision text not null, label text not null,
+  primary key(board,artifact)
+);
+create table if not exists studio_pairs (
+  id text primary key, board text not null, before_id text not null, after_id text not null,
+  protocol text not null, decision text, note text
+);
+create table if not exists studio_saves (
+  id text primary key, board text not null, revision text not null, manifest text not null,
+  bundle text not null, created real not null
+);
 create index if not exists studio_log on studio_events(studio,seq);
 """
 

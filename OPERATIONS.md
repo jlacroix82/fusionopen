@@ -1,8 +1,11 @@
-# FusionOpen 0.9 · Operating a distributed team
+# FusionOpen 0.10 · Operating a distributed team
 
 Keep the coordinator database on local disk. Stop active jobs, back up the home
 directory, and update the coordinator and relay together. Update workers before
 using new roles. Existing projects, reviews and credentials remain in place.
+Version 0.10 adds [proposal rounds and checkpoints](CONTINUITY.md) with
+additive tables. Finish or close proposal rounds and resolve outstanding claims
+before downgrading. Earlier runners cannot interpret proposal jobs.
 Version 0.9 adds [Studio](STUDIO.md) boards, items, assignments and events.
 No board or worker starts during migration. Keep older dispatchers stopped,
 including while a board has paused or uncertain work. Version 0.8 added the

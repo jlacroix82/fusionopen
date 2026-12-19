@@ -1,9 +1,12 @@
-# Studio · FusionOpen 0.9
+# Studio · FusionOpen 0.10
 
 A board is a goal, a fixed Git starting point and a set of tasks. Several
 editors can work at once. Only the integration step can advance the board's
 private Git tip. Every advance needs a passing project test and an independent
 review. The owner decides whether to merge the result into the project.
+
+See [proposal rounds and private checkpoints](CONTINUITY.md) for the optional
+read-only phase, token counts, portable handoffs and visual comparisons.
 
 ## Start with one small change
 

@@ -213,6 +213,7 @@ def _expire_windows(con):
 
 def _candidates(con, job_id=None, *, pooled_only=False):
     """Rank eligible projects and explain why any other assignments must wait."""
+    from . import swarm
     needs = cluster.requests(con)
     pools = {p["name"]: p for p in fleet.pools(con)} if needs else {}
     exclusive, shared, paths = set(), set(), {}
@@ -243,7 +244,9 @@ def _candidates(con, job_id=None, *, pooled_only=False):
         plan = Plan(**json.loads(row["plan"]))
         reason = ""
         holders = paths.get(row["workspace"])
-        if row["studio"] and (row["board_state"] != "running" or row["deadline"] <= time.time()):
+        if plan.pattern == "swarm" and not swarm.eligible(con, row["id"]):
+            reason = "Proposal round paused or expired"
+        elif row["studio"] and (row["board_state"] != "running" or row["deadline"] <= time.time()):
             reason = "Studio paused or expired"
         elif not row["shared"] and holders and not (row["studio"] and holders == {row["studio"]}):
             reason = "Checkout busy"
@@ -263,6 +266,8 @@ def claim(job_id=None, *, pooled_only=False):
         _expire(con)
         _expire_windows(con)
         studio.expire(con)
+        from . import swarm
+        swarm.expire(con)
         if _paused(con):
             return None
         for row, plan, reason in _candidates(con, job_id, pooled_only=pooled_only):
@@ -308,6 +313,8 @@ def retire(job_id):
 def _hold(con, job):
     from . import studio
     studio.interrupt(con, job["id"])
+    from . import swarm
+    swarm.interrupt(con, job["id"])
     con.execute("update continuations set state='stopped',reason='assignment held' where objective=? and state='active'",
                 (job["objective"],))
     state = "complete" if job["step"] is None else "attention"
@@ -347,6 +354,9 @@ def perform(job):
             if plan.pattern == "direction":
                 from . import director
                 return director.opening(cfg, project, job)
+            if plan.pattern == "swarm":
+                from . import swarm
+                return swarm.execute(cfg, job)
             if plan.pattern == "studio":
                 from . import studio_work
                 return studio_work.execute(cfg, project, job)
@@ -358,7 +368,7 @@ def perform(job):
         with ledger.db(write=True) as con:
             if con.execute("""update jobs set state='done',owner=null,note=?
                             where id=? and owner=?""", (outcome.summary[:300], rid, job["owner"])).rowcount:
-                if job["objective"] or plan.pattern == "studio":
+                if job["objective"] or plan.pattern in ("studio", "swarm"):
                     _hold(con, job)
         return outcome
     finally:

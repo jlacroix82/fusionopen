@@ -448,6 +448,35 @@ def studio_commands(sub):
     group = sub.add_parser("studio", help="coordinate parallel work on a bounded, reviewed Git branch")
     group.set_defaults(fn=cmd_studio)
     actions = group.add_subparsers(dest="action", required=True)
+    from . import continuity, swarm
+
+    def command(name, handler, *fields):
+        def invoke(a):
+            kwargs = {k: v for k, v in vars(a).items() if k in fields or k in ("file", "minutes", "include_files", "bare")}
+            result = handler(**kwargs)
+            print(json.dumps(result if result is not None else {"ok": True}, indent=2))
+
+        parser = actions.add_parser(name)
+        parser.set_defaults(fn=invoke)
+        for field in fields:
+            parser.add_argument(field, type=int if field == "slot" else str)
+        return parser
+
+    plan = command("prepare", swarm.prepare, "board", "worker")
+    plan.add_argument("--file", help="CSV with board, revision, studio_item, subject, role and assignment")
+    plan.add_argument("--minutes", type=int, default=60)
+    command("launch", swarm.launch, "board")
+    command("hold", swarm.pause, "board")
+    command("close", swarm.close, "board")
+    command("keep", swarm.select, "board", "slot")
+    command("drop", lambda board, slot: swarm.select(board, slot, False), "board", "slot")
+    command("link", continuity.link, "board", "aid", "label", "revision")
+    command("compare", continuity.pair, "board", "before", "after", "protocol")
+    command("judge", continuity.judge, "pid", "decision", "reason")
+    command("lesson", continuity.lesson, "board", "job", "summary")
+    command("checkpoint", continuity.checkpoint, "board", "next_step")
+    command("export", continuity.export, "sid", "directory").add_argument("--include-files", action="store_true")
+    command("restore", continuity.restore, "directory", "digest", "destination").add_argument("--bare", action="store_true")
     actions.add_parser("list")
     p = actions.add_parser("create", help="draft an owner-scoped board")
     p.add_argument("project")
@@ -660,7 +689,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         a.fn(a)
-    except (RuntimeError, ValueError, OSError) as e:
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
         sys.exit(f"error: {e}")
 
 

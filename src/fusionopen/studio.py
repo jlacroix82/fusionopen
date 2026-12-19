@@ -116,6 +116,8 @@ def add(bid, task, files, *, after=(), contest=None):
         b = _row(con, bid)
         if b["state"] not in ("draft", "paused", "idle"):
             raise ValueError("pause the studio before changing its backlog")
+        if con.execute("select 1 from swarms where board=? and state in ('running','paused')", (bid,)).fetchone():
+            raise ValueError("finish the proposal round before changing the backlog")
         return insert(con, b, task, files, after, contest)
 
 
@@ -161,6 +163,9 @@ def start(bid):
         if b["state"] not in ("draft", "paused", "idle"):
             raise ValueError("cannot start this studio")
         validate(cfg, b)
+        if con.execute("select 1 from swarms where board=? and state in ('running','paused','draft')",
+                       (bid,)).fetchone():
+            raise ValueError("finish or close the separate proposal round before editing")
         if not b["scout"] and not _items(con, bid):
             raise ValueError("add an item or configure a scout")
         if b["deadline"] and b["deadline"] <= time.time():
@@ -214,12 +219,20 @@ def _snapshot(con, bid, limit=50):
                     unmetered=sum(bool(j["finished"]) and j["tokens"] is None for j in jobs))
 
 
-def report(bid, limit=50):
+def _report(bid, limit=50):
     with ledger.db() as con:
         con.execute("begin")
         b = _snapshot(con, bid, max(1, min(limit, 500)))
-        del b["scope"]
+        from . import continuity, swarm
+        b["swarm"] = swarm.report(con, bid)
+        b["library"] = continuity.library(con, bid)
         return b
+
+
+def report(bid, limit=50):
+    b = _report(bid, limit)
+    del b["scope"]
+    return b
 
 
 def listing():

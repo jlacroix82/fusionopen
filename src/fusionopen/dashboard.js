@@ -389,6 +389,8 @@ document.addEventListener("click",async e=>{
   try {
     if (kind==="edit") editor(data.resources.find(r=>r.id===id));
     if (kind==="run") await inspect(id);
+    if (kind.startsWith("sw-") && currentBoard && boardSelect.value===currentBoard.id)
+      await studioAction(kind.slice(3),id,currentBoard);
     if (kind==="item" && currentBoard?.id===id) boardItem(currentBoard);
     if (kind==="studio-pause") await action("studio/pause",{board:id},"Dispatch paused. Claimed jobs can finish.");
     if (kind==="studio-start" && currentBoard?.id===id && confirm("Start work on "+currentBoard.project+
@@ -983,6 +985,143 @@ function boardItem(b) {
   render("#item-after",b.items.length?"<h3>Wait for</h3>"+choices("after",b.items.map(i=>[i.id,i.task])):"");
   $("#item-setup").showModal();
 }
+function proposalView(b,stat) {
+  const s=b.swarm;
+  if(!s) {
+    const project=data.projects.find(p=>p.name===b.project);
+    const routes=data.workers.filter(w=>w.proposals && project?.workers.includes(w.name));
+    if(b.state!=="draft" || !b.items.length || !routes.length) return "";
+    return '<section><h2>Explore alternatives</h2><p>Draft four read-only briefs per item on a local model. No jobs start during preparation.</p>'+
+      '<div class="line"><select id="sw-worker" aria-label="Local worker">'+routes.map(w=>'<option>'+esc(w.name)+'</option>').join("")+
+      '</select>'+button("sw-prepare",b.id,"Prepare proposals")+'</div></section>';
+  }
+  const rows=s.briefs, draft=b.state==="draft", review=s.state==="review", paused=s.state==="paused";
+  const count=state=>rows.filter(r=>r.state===state).length;
+  const controls=(s.state==="running"?button("sw-hold",b.id,"Pause proposals"):"")+
+    (draft && (s.state==="draft"||paused)?button("sw-close",b.id,"Close round")+
+      (s.deadline===0?"":button("sw-launch",b.id,paused?"Resume proposals":"Launch proposals","primary")):"");
+  const show=k=>s[k]==null?"—":s[k].toLocaleString();
+  const meter=k=>show(k)+(s[k+"_reports"]<s.answers?"*":"");
+  const groups=b.items.map(i=>{
+    const members=rows.filter(r=>r.item===i.id);
+    if(!members.length) return "";
+    const kept=members.filter(r=>r.selected).length;
+    return '<details class="brief-group" data-group="'+esc(i.id)+'"><summary><strong>'+esc(i.files.join(" · "))+
+      '</strong><small>'+members.filter(r=>r.answer).length+' / '+members.length+' returned · '+kept+' selected</small></summary>'+
+      members.map(r=>'<article class="studio-task"><div class="between"><strong>№ '+r.slot+' · '+esc(r.subject)+'</strong>'+
+      badge(r.selected?"selected":r.answer?"returned":r.state,r.selected?"ok":"")+'</div><small>'+esc(r.role)+'</small>'+
+      (r.answer?'<p>'+esc(r.answer)+'</p>':'<small>'+esc(briefText(r.task))+'</small>')+
+      '<div class="line">'+(draft && review && r.answer?button(r.selected?"sw-drop":"sw-keep",String(r.slot),r.selected?"Remove":"Select for editor"):"")+
+      (r.job && r.state==="done"?button("run",r.job,"Inspect","link")+button("sw-lesson",r.job,"Propose lesson","link"):"")+
+      '</div></article>').join("")+'</details>';
+  }).join("");
+  return '<section><div class="between"><h2>Read-only proposals</h2><div class="actions">'+controls+'</div></div>'+
+    '<div class="line">'+badge(s.state)+'<strong>'+esc(s.worker)+'</strong> · '+rows.length+' briefs · '+s.groups+
+    ' shared prefixes · '+s.minutes+' min limit</div><p>'+
+    (s.state==="draft"?"No jobs queued. The pool controls concurrency. Starting this round only requests suggestions.":
+      review?(draft?"Choose up to four suggestions per item. Starting edits is a separate decision.":"Selections are locked for integration."):
+      count("running")+' running · '+count("queued")+' queued · '+count("uncertain")+' uncertain')+'</p>'+
+    '<div class="slot-grid" aria-label="Brief progress">'+rows.map(r=>'<i title="'+esc(r.subject+" · "+r.role)+'" class="'+
+      (r.selected?"kept":r.answer?"returned":r.state==="running"?"busy":r.state==="done"?"miss":"")+'"></i>').join("")+'</div>'+
+    '<small>'+s.answers+' returned · '+s.selected+' selected · '+show("median_ms")+' ms median request time</small>'+
+    '<div class="studio-stats">'+stat("Input tokens",meter("input_tokens"))+stat("Cached input",meter("cached_tokens"))+
+    stat("Generated",meter("output_tokens"))+stat("Selected",s.selected+" / "+rows.length)+'</div>'+
+    '<small>Provider counts only. A dash means unreported. An asterisk marks partial totals.</small>'+groups+'</section>';
+}
+function briefText(task) {
+  try {
+    const t=JSON.parse(task);
+    if(t.assignment) return [t.design_question,t.assignment,t.cue_in_clip_seconds && t.cue_in_clip_seconds+" s"].filter(Boolean).join(" · ");
+  } catch {}
+  return task;
+}
+function libraryView(b) {
+  const l=b.library;
+  if(!l) return "";
+  const files=l.files.map(f=>'<p>'+esc(f.label)+'<small>'+esc(f.kind+" · "+f.name+" · "+f.revision.slice(0,8)+" · SHA-256 "+f.digest.slice(0,12))+'</small></p>').join("");
+  const pairs=l.pairs.map(p=>'<article class="studio-task"><div class="between">'+badge(p.decision||"awaiting review")+
+    button("sw-view",p.id,"View A/B")+'</div><p>'+esc(p.protocol)+'</p></article>').join("");
+  const saves=l.saves.map(s=>'<p>'+esc(s.id)+'<small>'+esc(s.revision.slice(0,8)+" · "+new Date(s.created*1000).toLocaleString())+'</small></p>').join("");
+  const linkable=data.artifacts.some(f=>f.project===b.project&&!l.files.some(x=>x.id===f.id));
+  return '<section><h2>Project handoff</h2><div class="line">'+button("sw-save",b.id,"Save checkpoint")+
+    (linkable?button("sw-link",b.id,"Attach file"):"")+
+    (l.files.filter(f=>f.kind==="evidence").length>1?button("sw-pair",b.id,"Compare captures"):"")+
+    '</div>'+pairs+'<h3>Files</h3>'+(files||'<small>Register builds and captures with fo artifact add.</small>')+
+    '<h3>Private snapshots</h3>'+(saves||'<small>No checkpoint yet. Saving captures the accepted Git tip and current board.</small>')+'</section>';
+}
+function studioForm(title, fields, submit) {
+  modal(title,'<form id="studio-form">'+fields+'<div class="actions"><button class="primary">Save</button></div><p id="studio-error" role="alert"></p></form>');
+  $("#studio-form").onsubmit=async e=>{
+    e.preventDefault();
+    const target=e.currentTarget;
+    target.querySelector("button").disabled=true;
+    try {
+      await submit(Object.fromEntries(new FormData(target)));
+      $("#details").close();
+      await refresh();
+    } catch(error) {
+      target.querySelector("button").disabled=false;
+      target.querySelector("#studio-error").textContent=error.message;
+    }
+  };
+}
+const field=(label,name,choices)=>'<label>'+esc(label)+(choices?'<select required name="'+name+'">'+
+  choices.map(([v,k])=>'<option value="'+esc(v)+'">'+esc(k)+'</option>').join("")+'</select>':
+  '<input required name="'+name+'" maxlength="600">')+'</label>';
+async function viewPair(b,p) {
+  const urls=[];
+  try {
+    const clips=[];
+    for(const side of ["before","after"]) {
+      const response=await fetch("/api/studio/preview",{method:"POST",headers:{"content-type":"application/json","x-fusionopen-token":TOKEN},
+        body:JSON.stringify({pid:p.id,side})});
+      if(!response.ok) throw Error((await response.json()).error);
+      const media=await response.blob();
+      const url=URL.createObjectURL(media);
+      urls.push(url);
+      const file=b.library.files.find(f=>f.id===p[side+"_id"]);
+      clips.push('<div><strong>'+esc(side+" · "+file.label)+'</strong>'+
+        (media.type==="image/png"?'<img alt="'+side+'" src="'+url+'">':'<video playsinline muted controls src="'+url+'"></video>')+
+        '<small>'+esc(file.revision.slice(0,8)+" · "+file.digest.slice(0,12))+'</small></div>');
+    }
+    studioForm("Compare captures",'<p>'+esc(p.protocol)+'</p><div class="capture-pair">'+clips.join("")+'</div>'+
+      '<button type="button" id="play-both" hidden>Replay together</button><p>Hashes checked. Confirm the framing and timing match before judging.</p>'+
+      (p.decision?'<p>Recorded preference · '+esc(p.decision)+'</p>':field("Preference","decision",
+        [["inconclusive","Inconclusive"],["before","Before"],["after","After"],["tie","Tie"]])+field("Observation for project memory","reason")),
+      values=>api("studio/judge",{pid:p.id,...values}));
+    $("#studio-form button.primary").hidden=Boolean(p.decision);
+    const videos=[...document.querySelectorAll(".capture-pair video")];
+    if(videos.length) {
+      $("#play-both").hidden=false;
+      $("#play-both").onclick=()=>videos.forEach(v=>{ v.currentTime=0; v.play().catch(()=>flash("Use the playback controls.")); });
+    }
+    $("#details").addEventListener("close",()=>urls.forEach(u=>URL.revokeObjectURL(u)),{once:true});
+  } catch(e) { urls.forEach(u=>URL.revokeObjectURL(u)); throw e; }
+}
+async function studioAction(kind,id,b) {
+  const board=b.id, s=b.swarm, l=b.library;
+  const submit=path=>values=>api("studio/"+path,{board,...values});
+  if(kind==="prepare") await action("studio/prepare",{board,worker:$("#sw-worker").value},"Draft prepared");
+  if(kind==="launch" && confirm("Send "+s.briefs.length+" planned briefs (including assigned source) to "+s.worker+
+    " under current pool limits? Completed work will not be repeated. No edits will start.")) await action("studio/launch",{board});
+  if(kind==="hold") await action("studio/hold",{board});
+  if(kind==="close" && confirm("Close the proposal round and cancel any remaining queued briefs?")) await action("studio/close",{board});
+  if(kind==="keep"||kind==="drop") await action("studio/select",{board,slot:Number(id),keep:kind==="keep"});
+  if(kind==="save") studioForm("Save a private checkpoint",field("Next action","next_step"),submit("checkpoint"));
+  if(kind==="lesson") studioForm("Propose a lesson",field("What should future workers know?","summary"),v=>submit("lesson")({job:id,...v}));
+  if(kind==="link") {
+    const options=data.artifacts.filter(f=>f.project===b.project&&!l.files.some(x=>x.id===f.id)).map(f=>[f.id,f.name+" · "+f.digest.slice(0,10)]);
+    const revisions=[...new Set([b.head,b.base,...b.items.map(i=>i.integrated).filter(Boolean)])].map(v=>[v,v]);
+    studioForm("Attach registered file",field("Object","aid",options)+field("Git revision","revision",revisions)+field("Capture or build label","label"),submit("link"));
+  }
+  if(kind==="pair") {
+    const options=l.files.filter(f=>f.kind==="evidence").map(f=>[f.id,f.label+" · "+f.digest.slice(0,8)]);
+    studioForm("Pair matching captures",field("Before","before",options)+field("After","after",options.slice().reverse())+
+      field("Replay, camera, resolution and capture window","protocol"),submit("compare"));
+  }
+  if(kind==="view") await viewPair(b,l.pairs.find(p=>p.id===id));
+}
+
 function studioView(b) {
   const running=b.state==="running", writable=["draft","paused","idle"].includes(b.state);
   const n=b.items.filter(i=>i.state==="integrated").length;
@@ -990,8 +1129,8 @@ function studioView(b) {
   const name=id=>b.items.find(i=>i.id===id)?.task||"Discover work";
   const limit=b.deadline?new Date(b.deadline*1000).toLocaleString():b.minutes+" min from start";
   const stat=(key,value)=>'<div><small>'+esc(key)+'</small><strong>'+esc(value)+'</strong></div>';
-  const commands=(writable?button("item",b.id,"Add item"):"")+
-    (running?button("studio-pause",b.id,"Pause"):writable?button("studio-start",b.id,b.state==="draft"?"Start":"Resume","primary"):"");
+  const commands=(writable && !["paused","running"].includes(b.swarm?.state)?button("item",b.id,"Add item"):"")+
+    (running?button("studio-pause",b.id,"Pause"):writable && (!b.swarm || b.swarm.state==="review")?button("studio-start",b.id,b.state==="draft"?"Start":"Resume","primary"):"");
   const head='<section><div class="between"><div class="line">'+badge(b.state)+" "+esc(b.project)+
     '</div><div class="actions">'+commands+'</div></div><h2>'+esc(b.goal)+'</h2><p>'+esc(b.criteria)+'</p>'+
     '<div class="studio-stats">'+stat("Integrated",n+" / "+b.items.length)+stat("Edit attempts",b.attempts+" / "+b.budget)+
@@ -1026,7 +1165,7 @@ function studioView(b) {
     '<div><strong>'+esc(e.kind)+(e.target?" → "+esc(e.target):"")+'</strong>'+
     (e.item?" · № "+(b.items.findIndex(i=>i.id===e.item)+1):"")+
     '<small>'+esc(e.detail)+'</small></div></article>').join("")+'</section>';
-  render("#board-view",head+'<div class="columns"><div>'+items+'</div><div>'+people+events+'</div></div>');
+  render("#board-view",head+proposalView(b,stat)+'<div class="columns"><div>'+items+'</div><div>'+libraryView(b)+people+events+'</div></div>');
 }
 async function loadBoard() {
   if(!data || $("#studio").hidden) return;

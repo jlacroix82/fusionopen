@@ -31,6 +31,8 @@ def state() -> dict:
         if w.type == "cli":
             row["installed"] = cli_agent.is_installed(w)
             row["transport"] = w.transport
+        row["proposals"] = bool(w.enabled and w.type == "api" and w.pool and
+                                cfg.providers.get(w.provider, {}).get("kind") == "loopback")
         workers.append(row)
     return {
         "orchestrator": cfg.orchestrator,
@@ -149,6 +151,22 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("expected an object")
+            if path.startswith("/api/studio/"):
+                from . import continuity, swarm
+
+                operations = {
+                    "launch": swarm.launch, "hold": swarm.pause, "close": swarm.close, "select": swarm.select,
+                    "checkpoint": continuity.checkpoint, "lesson": continuity.lesson, "link": continuity.link,
+                    "compare": continuity.pair, "judge": continuity.judge,
+                }
+                if path == "/api/studio/preview":
+                    data, kind = continuity.preview(body["pid"], body["side"])
+                    return self._send(200, data, kind)
+                if path == "/api/studio/prepare":
+                    return self._send(200, swarm.prepare(body["board"], body["worker"], minutes=body.get("minutes", 60)))
+                op = path.removeprefix("/api/studio/")
+                if op in operations:
+                    return self._send(200, {"result": operations[op](**body)})
             if path == "/api/studio/create":
                 return self._send(200, {"id": studio.create(**body)})
             if path == "/api/studio/add":

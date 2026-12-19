@@ -79,7 +79,7 @@ def register(db, cfg, rid, plan, lane):
         if any(protected) and not all(protected):
             raise ValueError("loopback answers cannot fall back to another provider type")
     # Only a stateless, single API answer may share a worker and bypass checkout locking.
-    shared = (len(workers) == 1 and plan.kind in ("ask", "review") and plan.pattern in ("single", "swarm")
+    shared = (len(workers) == 1 and plan.kind in ("ask", "review") and plan.pattern in ("single", "swarm", "visual")
               and workers[0].type == "api" and bool(workers[0].pool))
     db.execute("insert into dispatch(job,lane,shared) values(?,?,?)", (rid, lane, int(shared)))
     needs = Counter()

@@ -182,6 +182,24 @@ create table if not exists studio_saves (
   bundle text not null, created real not null
 );
 create index if not exists studio_log on studio_events(studio,seq);
+create table if not exists desktops (
+  name text primary key, project text not null, endpoint text not null unique, ca text not null,
+  token_file text not null, button text, enabled integer not null default 1,
+  board text, lease text, expires real, busy text, last_seen real
+);
+create table if not exists visual_sets (
+  id text primary key, board text not null, revision text not null, replay text not null,
+  camera text not null, origin text not null, frames text not null, created real not null
+);
+create index if not exists visual_board on visual_sets(board,created);
+create table if not exists visual_checks (
+  pair text primary key, board text not null, baseline text not null, candidate text not null,
+  cue integer not null, metrics text not null, question text not null,
+  unique(board,baseline,candidate,cue)
+);
+create table if not exists visual_reviews (
+  job text primary key, pair text not null, worker text not null, answer text
+);
 """
 
 

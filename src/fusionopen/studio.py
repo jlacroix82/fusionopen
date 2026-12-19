@@ -223,9 +223,10 @@ def _report(bid, limit=50):
     with ledger.db() as con:
         con.execute("begin")
         b = _snapshot(con, bid, max(1, min(limit, 500)))
-        from . import continuity, swarm
+        from . import continuity, swarm, visual
         b["swarm"] = swarm.report(con, bid)
         b["library"] = continuity.library(con, bid)
+        b["visual"] = visual.report(con, bid)
         return b
 
 

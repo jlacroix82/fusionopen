@@ -14,8 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import (artifacts, audit, briefing, config, coordinator, director, engine, evidence, fleet, inventory,
-               ledger, objectives, schedule, studio, team, worktree)
+from . import (artifacts, audit, briefing, config, coordinator, desktops, director, engine, evidence, fleet,
+               inventory, ledger, objectives, schedule, studio, team, visual, worktree)
 from .adapters import cli_agent
 
 TOKEN = secrets.token_urlsafe(24)
@@ -47,6 +47,9 @@ def state() -> dict:
         "endpoint": json.loads(ledger.kv_get("worker_endpoint") or "null"),
         "objectives": objectives.listing(),
         "resources": inventory.listing(),
+        "desktops": desktops.listing(),
+        "video_sampling": bool(shutil.which("ffmpeg")),
+        "visual_enabled": visual.available(),
         "inbox": ledger.inbox(),
         "runs": ledger.list_runs(30),
         "cooldowns": ledger.cooldowns(),
@@ -151,6 +154,22 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("expected an object")
+            if path == "/api/desktop/register":
+                return self._send(200, {"name": desktops.import_profile(body["name"])})
+            if path == "/api/desktop/reserve":
+                return self._send(200, desktops.reserve(**body))
+            if path == "/api/desktop/release":
+                return self._send(200, desktops.release(body["name"], body["lease"]))
+            if path == "/api/desktop/manage":
+                if body["action"] not in ("enable", "disable"):
+                    raise ValueError("use the local CLI to change credentials")
+                return self._send(200, desktops.manage(body["name"], body["action"]))
+            if path == "/api/qa/frame":
+                return self._send(200, visual.frame(**body), "image/png")
+            if path.startswith("/api/qa/"):
+                methods = {"capture": desktops.capture, "sample": visual.sample_file,
+                           "compare": visual.compare, "review": visual.review}
+                return self._send(200, {"result": methods[path.removeprefix("/api/qa/")](**body)})
             if path.startswith("/api/studio/"):
                 from . import continuity, swarm
 

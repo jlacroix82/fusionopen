@@ -132,7 +132,17 @@
   <div id="network" class="page" hidden>
     <div class="section-head"><div><h1>Network map</h1><p>Group computers, pools, storage and sidekicks by what they contribute.</p></div><button class="primary" data-add>+ Add resource</button></div>
     <div class="columns"><section><div class="between"><h2>Resources</h2><input type="search" id="filter" placeholder="Filter by name or role" aria-label="Filter resources"></div><div id="fullmap"></div></section>
-      <aside><section id="pairing"><h2>Pair a device</h2>
+      <aside><section><h2>Register a NOCA desktop</h2>
+        <form id="register-desktop">
+          <label>Local profile name<input required name="profile" maxlength="64" placeholder="render-01"></label>
+          <small>Reads controller.json, ca.pem and token from controllers/NAME in the coordinator home. Keep credentials on that machine.</small>
+          <button>Register for observation</button>
+        </form>
+        <details><summary>Register from the command line</summary>
+          <pre>fo desktop register NAME PROJECT --url https://PRIVATE_IP:8000 --ca CA.pem --token-file TOKEN_FILE</pre>
+          <small>Use an observation-only token. Reserve the workstation here, then select Capture desktop in Studio.</small>
+        </details>
+      </section><section id="pairing"><h2>Pair a device</h2>
         <p>Which project should this device help with?</p>
         <label>Project<select id="pair-project"></select></label>
         <label>What can it do?<input id="pair-offer" value="probe" maxlength="250"></label>

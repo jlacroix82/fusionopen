@@ -684,6 +684,8 @@ def main(argv=None):
 
     from . import runner
     runner.commands(sub)
+    from . import qa_cli
+    qa_cli.commands(sub)
     studio_commands(sub)
     evidence_commands(sub)
     a = p.parse_args(argv)

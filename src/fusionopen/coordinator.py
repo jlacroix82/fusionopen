@@ -357,6 +357,9 @@ def perform(job):
             if plan.pattern == "swarm":
                 from . import swarm
                 return swarm.execute(cfg, job)
+            if plan.pattern == "visual":
+                from . import visual
+                return visual.execute(cfg, job)
             if plan.pattern == "studio":
                 from . import studio_work
                 return studio_work.execute(cfg, project, job)

@@ -17,7 +17,7 @@ from getpass import getpass
 
 import yaml
 
-from . import artifacts, briefing, config, fleet, ledger, peer, relay, team, worktree
+from . import artifacts, briefing, config, fleet, hardware, ledger, peer, relay, team, worktree
 
 
 def _path(profile):
@@ -55,6 +55,8 @@ def join(args):
     tags = sorted({team._tag(c.strip()) for c in args.offer.split(",")})
     spec = fleet.spec(pool=getattr(args, "pool", ""), gpus=getattr(args, "gpus", 0),
                       ram_gb=getattr(args, "ram_gb", 0), models=getattr(args, "model", []))
+    if getattr(args, "share_hardware", False):
+        spec["hardware"] = hardware.inspect_host()
     for tag in tags:
         if tag in ("check", "sync-check"):
             _check_project(args.project)
@@ -200,7 +202,8 @@ def owner(args):
         data = {"id": team.draft(args.project, args.capability, args.need, args.criteria, target=args.target,
                                  run_id=args.run_id, objective=args.objective,
                                  requirements={k: getattr(args, k) for k in
-                                               ("pool", "units", "gpus", "ram_gb", "model", "asset", "return_mb")})}
+                                               ("pool", "units", "gpus", "ram_gb", "model", "asset", "return_mb",
+                                                "system", "arch", "threads", "tool")})}
     elif op == "brief":
         data = team.brief(args.project, args.query)
     elif op == "remember":
@@ -226,7 +229,9 @@ def commands(sub: argparse._SubParsersAction):
     s.add_argument("--role", default="")
     s.add_argument("--model", default="")
     s.add_argument("--device", default="")
-    s.set_defaults(fn=lambda a: print(ledger.dumps(fleet.onboard(a.project, a.role, a.device, a.model))))
+    s.add_argument("--share-hardware", action="store_true")
+    s.set_defaults(fn=lambda a: print(ledger.dumps(fleet.onboard(a.project, a.role, a.device, a.model,
+                                                               share_hardware=a.share_hardware))))
     s = sub.add_parser("artifact", help="manage immutable files and storage")
     ops = s.add_subparsers(dest="operation", required=True)
     ops.add_parser("status").set_defaults(fn=lambda a: print(ledger.dumps(artifacts.status())))
@@ -265,6 +270,7 @@ def commands(sub: argparse._SubParsersAction):
     s.add_argument("--pool", default="")
     s.add_argument("--gpus", type=int, default=0)
     s.add_argument("--ram-gb", type=int, default=0)
+    s.add_argument("--share-hardware", action="store_true", help="send one local inventory with pairing")
     s.add_argument("--enroll-only", action="store_true")
     s.set_defaults(fn=join, once=False)
     r = sub.add_parser("runner", help="resume an enrolled outbound worker")
@@ -295,6 +301,7 @@ def commands(sub: argparse._SubParsersAction):
     draft.add_argument("--model", default="")
     draft.add_argument("--pool", default="")
     draft.add_argument("--asset")
+    hardware.flags(draft)
     for flag in ("units", "gpus", "ram-gb", "return-mb"):
         draft.add_argument("--" + flag, type=int, default=0)
     brief = actions.add_parser("brief")

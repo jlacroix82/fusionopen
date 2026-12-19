@@ -8,6 +8,10 @@ A draft can collect evidence without starting the board or any model.
 
 ## How selection works
 
+An owner can [link a paired device](HARDWARE.md) to a workstation. Its system
+and tool inventory appears with the benchmark in the Network map. A connected
+peer and its replay agent have independent permissions and heartbeats.
+
 Each name represents one physical workstation and one approved board revision.
 Register a machine once, including aliases. A preset consists of the replay ID,
 camera, dimensions and cue list. Only matching presets compete. If the board has

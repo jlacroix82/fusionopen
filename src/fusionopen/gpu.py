@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 
-from . import coordinator, ledger, studio, visual
+from . import coordinator, hardware, ledger, studio, visual
 
 HEARTBEAT = 45
 QUEUE_TTL = 90
@@ -83,7 +83,12 @@ def _status(con, d, b):
 
 
 def _public(con, d, b):
+    link = con.execute("""select p.data,p.device from hardware_profiles p join devices v on v.id=p.device
+                          where p.station=? and v.state='approved' and v.project=?""",
+                       (d["name"], b["project"])).fetchone()
+    data = json.loads(link["data"]) if link else None
     return dict(_profile(d), state=_status(con, d, b), enabled=bool(d["enabled"]),
+                hardware=data, hardware_fresh=hardware.fresh(data), paired_device=link["device"] if link else None,
                 last_seen=d["seen"], measured=d["measured"],
                 benchmark=json.loads(d["benchmark"]) if d["benchmark"] else None)
 
@@ -191,6 +196,7 @@ def manage(name, action, run_id=None):
         elif active:
             raise ValueError("GPU workstation in use")
         elif action == "forget":
+            con.execute("update hardware_profiles set station=null where station=?", (name,))
             con.execute("delete from gpu_stations where name=?", (name,))
         elif action in ("enable", "disable"):
             con.execute("update gpu_stations set enabled=? where name=?", (int(action == "enable"), name))

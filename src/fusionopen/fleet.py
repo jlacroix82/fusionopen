@@ -6,7 +6,7 @@ import re
 import shlex
 import time
 
-from . import config, ledger
+from . import config, hardware, ledger
 
 LABEL = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,119}")
@@ -33,18 +33,26 @@ def spec(*, pool="", gpus=0, ram_gb=0, models=None):
                 models=sorted({label(m, MODEL) for m in models}))
 
 
-def requirements(*, pool="", units=0, gpus=0, ram_gb=0, model="", return_mb=0, asset=None):
+def requirements(*, pool="", units=0, gpus=0, ram_gb=0, model="", return_mb=0, asset=None,
+                 system="", arch="", threads=0, tool=""):
     if bool(pool) != bool(units):
         raise ValueError("specify both a pool and the number of units to reserve")
     return dict(pool=label(pool) if pool else "", units=integer(units), gpus=integer(gpus),
                 ram_gb=integer(ram_gb), model=label(model, MODEL) if model else "",
-                return_mb=integer(return_mb, 4096), asset=asset or None)
+                return_mb=integer(return_mb, 4096), asset=asset or None,
+                **hardware.constraints(system=system, arch=arch, threads=threads, tool=tool))
 
 
 def get(db, subject, *, device=False):
     query = "select spec from device_specs where device=?" if device else "select spec from handoff_specs where request=?"
     row = db.execute(query, (subject,)).fetchone()
-    return json.loads(row[0]) if row else (spec() if device else requirements())
+    data = json.loads(row[0]) if row else (spec() if device else requirements())
+    if device:
+        profile = db.execute("select station,data from hardware_profiles where device=?", (subject,)).fetchone()
+        if profile:
+            data.update(hardware=json.loads(profile["data"]), station=profile["station"])
+            data["hardware_fresh"] = hardware.fresh(data["hardware"])
+    return data
 
 
 def _usage(db):
@@ -102,12 +110,19 @@ def set_pool(name, capacity, reserved=0):
         write_pool(db, name, capacity, reserved)
 
 
-def compatible(device, need, capability):
+def exclusion(device, need, capability):
     offered = device["spec"]
-    return (capability in device["capabilities"]
-            and (offered["pool"] == need["pool"] or (capability == "probe" and not need["pool"]))
-            and offered["gpus"] >= need["gpus"] and offered["ram_gb"] >= need["ram_gb"]
-            and (not need["model"] or need["model"] in offered["models"]))
+    if capability not in device["capabilities"]:
+        return "capability not approved"
+    if offered["pool"] != need["pool"] and not (capability == "probe" and not need["pool"]):
+        return "pool mismatch"
+    if need["model"] and need["model"] not in offered["models"]:
+        return "model not offered"
+    return hardware.mismatch(offered, need)
+
+
+def compatible(device, need, capability):
+    return not exclusion(device, need, capability)
 
 
 def room(db, need):
@@ -116,7 +131,7 @@ def room(db, need):
     return any(p["name"] == need["pool"] and p.get("batch_free", p["free"]) >= need["units"] for p in pools(db))
 
 
-def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb=0):
+def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb=0, share_hardware=False):
     """Return one next question. No credentials, discovery, commands executed or approvals."""
     projects = list(config.load().projects)
     if not project:
@@ -160,6 +175,8 @@ def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb
             args.extend(["--" + key.replace("_","-"), str(info[key])])
     if model:
         args.extend(["--model", model])
+    if share_hardware:
+        args.append("--share-hardware")
     return {"ask": "Run the command on the intended computer. Share only its device ID here.",
             "role": roles[role], "command": shlex.join(args), "resume": f"fo runner --profile {profile}",
             "caution": {"sync-check": "Only enroll trusted test hosts. The approved commit runs with local account privileges.",

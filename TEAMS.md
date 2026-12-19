@@ -12,6 +12,9 @@ decision. It cannot merge a branch, approve a new milestone or reserve a GPU.
 
 ## Try a round trip
 
+Optionally [share a hardware snapshot](HARDWARE.md) with the pairing request.
+The coordinator can then filter handoffs by platform and tool requirements.
+
 1. [Register a project and start the dashboard](COORDINATOR.md) on the coordinator.
    Keep the dashboard on loopback. Use the same account and FusionOpen home for
    the dashboard, relay and local MCP server. Back up the ledger before upgrading.

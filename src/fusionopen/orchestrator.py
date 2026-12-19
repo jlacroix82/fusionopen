@@ -12,7 +12,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from . import ledger
+from . import hardware, ledger
 from .config import Config, Project
 
 PATTERNS = ("single", "cascade", "critique", "fanout")
@@ -61,6 +61,8 @@ def _available(cfg: Config, project: Project | None, names: list[str], kind: str
             skipped[n] = "disabled or not allowed for this project"
         elif ledger.cooling(n):
             skipped[n] = "cooling down after a usage limit"
+        elif issue := hardware.local_issue(w):
+            skipped[n] = issue
         elif kind == "code" and w.type != "cli" and not lenient:
             skipped[n] = "api workers can't edit files; use an opencode worker for that model"
         else:
@@ -143,7 +145,8 @@ def plan_model(cfg: Config, task: str, project: Project | None, effort: str) -> 
     if not name or name not in cfg.workers or cfg.workers[name].type != "api" or cfg.workers[name].pool:
         return plan_rules(cfg, task, project, effort, label="rules (no planner model configured)")
     roster = [{"name": n, "type": w.type, "tier": w.tier, "model": w.model or w.preset}
-              for n, w in cfg.enabled_workers(project).items() if not w.pool and not ledger.cooling(n)]
+              for n, w in cfg.enabled_workers(project).items()
+              if not w.pool and not ledger.cooling(n) and not hardware.local_issue(w)]
     prompt = json.dumps({"task": task, "effort": effort, "workers": roster,
                          "project": project.name if project else None})
     res = complete(cfg, cfg.workers[name], prompt, system=PLANNER_SYSTEM)

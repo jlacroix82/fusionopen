@@ -8,7 +8,7 @@ import time
 import uuid
 from dataclasses import asdict
 
-from . import audit, cluster, config, engine, fleet, ledger
+from . import audit, cluster, config, engine, fleet, hardware, ledger
 from .orchestrator import PATTERNS, Plan, make_plan
 
 STALE = 90
@@ -26,7 +26,11 @@ def fingerprint(cfg, project, workers):
     providers = {allowed[n].provider for n in workers if allowed[n].provider}
 
     def spec(w):
+        if issue := hardware.local_issue(w):
+            raise ValueError(f"worker {w.name}: {issue}")
         data = asdict(w)
+        if w.requires is None:
+            data.pop("requires")
         if not w.pool:  # Preserve already-approved 0.5 routes.
             data.pop("pool")
             data.pop("units")

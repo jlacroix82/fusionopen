@@ -70,6 +70,15 @@ dialog {margin:auto; width:min(570px,94vw); max-height:90vh}
 .gpu-panel .between,.gpu-panel .actions,#gpu-preview .between {flex-wrap:wrap;gap:8px}
 .gpu-stats {display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0;font-variant-numeric:tabular-nums}
 .gpu-stats strong {display:block}
+#machines .between,#hardware-fit .between {flex-wrap:wrap}
+#machines input {width:min(100%,245px)}
+#hardware-list {margin:12px 0}
+#hardware-list article>.between {margin-bottom:10px}
+#hardware-list article>small {margin-top:10px}
+.machine-row {display:grid; grid-template-columns:74px 1fr; gap:8px; padding:5px 0; border-top:1px solid var(--line)}
+.machine-row small {margin:1px 0}
+#hardware-fit .between {border-bottom:1px solid var(--line); padding:7px 0}
+#hardware-fit small {margin-top:10px}
 .gpu-stats div:nth-child(2) {color:var(--accent)}
 .gpu-panel details {margin-top:14px}
 .gpu-panel details .between,#gpu-preview .between {border-top:1px solid var(--line);padding:8px 0}

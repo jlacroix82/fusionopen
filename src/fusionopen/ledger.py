@@ -81,6 +81,9 @@ create table if not exists team_events (
   kind text not null, created real not null
 );
 create table if not exists device_specs (device text primary key, spec text not null);
+create table if not exists hardware_profiles (
+  device text primary key, station text unique collate nocase, data text not null
+);
 create table if not exists handoff_specs (request text primary key, spec text not null);
 create table if not exists pools (
   name text primary key, capacity integer not null, reserved integer not null

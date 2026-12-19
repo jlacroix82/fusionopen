@@ -269,8 +269,7 @@ function machineCards() {
     return '<article><div class="between"><strong>'+esc(d.name)+'</strong>'+
       badge(d.online?(d.active?"Working":"Online"):"Offline",d.online?"ok":"")+'</div>'+
       hardware+row("Approved",d.project+" · "+d.capabilities.join(", "))+replay+
-      (h?'<small class="'+(s.hardware_fresh?"":"warn")+'">'+(s.hardware_fresh?"Observed ":"Expired ")+
-          esc(new Date(h.observed*1000).toLocaleString())+'</small>':"")+'</article>';
+      (h?'<small>Observed '+esc(new Date(h.observed*1000).toLocaleString())+'</small>':"")+'</article>';
   }).join("");
   render("#hardware-list",cards||"<p>"+(query?"No matching devices.":"Pair a device to compare its hardware and tools.")+"</p>");
 }
@@ -728,7 +727,7 @@ function describe(s) {
   const h=s.hardware;
   return [s.pool && (s.pool+(s.units?" × "+s.units:"")),s.gpus && s.gpus+" GPU",s.ram_gb && s.ram_gb+" GiB",
           s.system,s.arch,s.threads && s.threads+" threads",s.tool,h && hardwareLabel(h),
-          ...(h?.accelerators||[]).map(c=>c.name),...(h?.tools||[]),s.station,h && !s.hardware_fresh && "Snapshot expired",
+          ...(h?.accelerators||[]).map(c=>c.name),...(h?.tools||[]),s.station,
           s.model,...(s.models||[])].filter(Boolean).join(" · ");
 }
 function fileInput(label) {

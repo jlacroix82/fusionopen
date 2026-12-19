@@ -1,4 +1,4 @@
-# FusionOpen 0.11 · Operating a distributed team
+# FusionOpen 0.12 · Operating a distributed team
 
 Keep the coordinator database on local disk. Stop active jobs, back up the home
 directory, and update the coordinator and relay together. Update workers before

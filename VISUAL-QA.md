@@ -1,5 +1,8 @@
 # Studio visual QA
 
+For automatic GPU selection and dedicated, on-demand NOCA sessions see
+[GPU workstations](GPU.md). The manual grants below are independent.
+
 Review the same moments across builds from **Studio → Visual QA**. You can use
 recordings alone. Desktop access, model calls and training exports are separate
 owner actions. No new schedule or service starts on upgrade.

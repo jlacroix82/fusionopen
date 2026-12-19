@@ -231,7 +231,9 @@ def _report(bid, limit=50):
 
 
 def report(bid, limit=50):
+    from . import gpu
     b = _report(bid, limit)
+    b["gpu_runs"] = gpu.history(bid, limit=8)
     del b["scope"]
     return b
 

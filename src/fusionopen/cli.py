@@ -686,6 +686,8 @@ def main(argv=None):
     runner.commands(sub)
     from . import qa_cli
     qa_cli.commands(sub)
+    from . import gpu_agent
+    gpu_agent.commands(sub)
     studio_commands(sub)
     evidence_commands(sub)
     a = p.parse_args(argv)

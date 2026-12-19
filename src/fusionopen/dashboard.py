@@ -15,7 +15,7 @@ from importlib import resources
 from urllib.parse import parse_qs, quote, urlparse
 
 from . import (artifacts, audit, briefing, config, coordinator, desktops, director, engine, evidence, fleet,
-               inventory, ledger, objectives, schedule, studio, team, visual, worktree)
+               gpu, inventory, ledger, objectives, schedule, studio, team, visual, worktree)
 from .adapters import cli_agent
 
 TOKEN = secrets.token_urlsafe(24)
@@ -48,6 +48,7 @@ def state() -> dict:
         "objectives": objectives.listing(),
         "resources": inventory.listing(),
         "desktops": desktops.listing(),
+        "gpus": gpu.listing(),
         "video_sampling": bool(shutil.which("ffmpeg")),
         "visual_enabled": visual.available(),
         "inbox": ledger.inbox(),
@@ -154,6 +155,18 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("expected an object")
+            if path == "/api/gpu/plan":
+                return self._send(200, gpu.plan(**body))
+            if path == "/api/gpu/assign":
+                if not body.get("expected"):
+                    raise ValueError("preview a GPU assignment first")
+                return self._send(200, gpu.assign(**body))
+            if path == "/api/gpu/benchmark":
+                return self._send(200, gpu.benchmark(body["name"]))
+            if path == "/api/gpu/manage":
+                if body["action"] not in ("enable", "disable", "cancel"):
+                    raise ValueError("use the owner CLI for workstation recovery")
+                return self._send(200, gpu.manage(**body))
             if path == "/api/desktop/register":
                 return self._send(200, {"name": desktops.import_profile(body["name"])})
             if path == "/api/desktop/reserve":

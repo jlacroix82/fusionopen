@@ -64,6 +64,15 @@ small {display:block; color:var(--muted); margin-top:5px; font-size:12.5px}
 section,dialog {background:var(--card); border:1px solid var(--line); color:var(--ink); border-radius:16px; padding:24px; margin-bottom:18px; box-shadow:0 2px 5px #1d304605}
 dialog {margin:auto; width:min(570px,94vw); max-height:90vh}
 #details {width:min(840px,94vw)}
+#details [data-close] {flex-shrink:0;white-space:nowrap}
+.gpu-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:14px}
+.gpu-grid article {padding:16px;background:var(--bg);border:1px solid var(--line);border-radius:10px}
+.gpu-panel .between,.gpu-panel .actions,#gpu-preview .between {flex-wrap:wrap;gap:8px}
+.gpu-stats {display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0;font-variant-numeric:tabular-nums}
+.gpu-stats strong {display:block}
+.gpu-stats div:nth-child(2) {color:var(--accent)}
+.gpu-panel details {margin-top:14px}
+.gpu-panel details .between,#gpu-preview .between {border-top:1px solid var(--line);padding:8px 0}
 dialog::backdrop {background:#0e152d73; backdrop-filter:blur(3px)}
 button,input,select,textarea {font:inherit; padding:9px 12px; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:8px; max-width:100%}
 button {cursor:pointer; font-weight:550; padding:8px 13px; transition:background .15s}

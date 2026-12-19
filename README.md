@@ -16,7 +16,7 @@ if needed, and leaves a branch for you to review.
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
 - **Hardware and tools in 0.12.1.** [Preview device matches](HARDWARE.md)
   using OS, CPU architecture, thread count, RAM, GPUs and installed tools.
-  Pairing permissions and current availability still apply.
+  Saved snapshots have no age limit. Pairing permissions and current availability still apply.
 - **GPU workstations in 0.12.** [Benchmark and route a replay](GPU.md) using
   its measured frame times, current availability and the requested capture method.
   Inspect the selection before queuing one run. The optional Godot driver checks
@@ -85,8 +85,8 @@ The executable has the dashboard built in. MCP support needs the pip install wit
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.12.1-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.12.1-py3-none-any.whl    # Windows
+pip install fusionopen-0.12.2-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.12.2-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,

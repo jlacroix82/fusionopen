@@ -17,7 +17,6 @@ SYSTEMS = ("linux", "windows", "macos")
 ARCHES = ("x86_64", "arm64", "x86", "arm", "riscv64")
 TOOLS = ("git", "godot", "ffmpeg", "ffprobe", "blender", "hermes", "codex", "claude",
          "docker", "cmake", "ninja", "nvcc", "vulkaninfo", "bwrap", "xvfb", "ollama")
-MAX_AGE = 30 * 86400
 
 
 def _memory():
@@ -123,7 +122,8 @@ def constraints(*, system="", arch="", tool="", threads=0):
 
 
 def fresh(profile):
-    return bool(profile and -60 <= time.time() - profile["observed"] < MAX_AGE)
+    """Keep the hardware_fresh flag for 0.12.1 clients. Saved profiles have no age limit."""
+    return bool(profile)
 
 
 def mismatch(spec, need):
@@ -132,8 +132,6 @@ def mismatch(spec, need):
     extra = any(need.get(k) for k in ("system", "arch", "threads", "tool"))
     if not (extra or need.get("gpus") or need.get("ram_gb")):
         return ""
-    if profile and not fresh(profile):
-        return "hardware snapshot expired"
     if not profile and extra:
         return "hardware unknown"
     if profile:
@@ -174,8 +172,6 @@ def bind(device, report, station=None):
     if len(raw) > 65536:
         raise ValueError("snapshot too large")
     data = validate(json.loads(raw))
-    if not fresh(data):
-        raise ValueError("collect a fresh hardware snapshot")
     with ledger.db(write=True) as con:
         d = con.execute("select project from devices where id=? and state='approved'", (device,)).fetchone()
         if not d:

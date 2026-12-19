@@ -41,8 +41,11 @@ and link. Omit the station to clear the link. Use
 `fo hardware forget DEVICE_ID` to remove both. Revoking a worker removes
 its profile. Forgetting a station leaves the peer snapshot intact.
 
-Refresh after driver, hardware or software changes. A report expires after
-30 days. On expiry a constrained handoff waits for a fresh matching report.
+Hardware and tool snapshots stay valid until replaced, forgotten or revoked.
+The observation date is for reference. Refresh a snapshot when hardware,
+drivers or installed tools change. Worker heartbeats and the seven-day
+[replay benchmark](GPU.md) window still determine readiness for those tasks.
+
 For devices with no snapshot, existing owner-approved RAM and GPU counts
 remain usable. Positive pairing limits cap detected totals. Zero leaves a
 field unspecified. An unknown value cannot satisfy a minimum on its own.

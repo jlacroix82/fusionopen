@@ -122,17 +122,43 @@ def test_matching_at_poll_and_recheck_before_launch(setup, tmp_path):
 
 
 def test_exclusions_and_read_only_preview(setup):
-    _, old = pair(report(observed=int(time.time()) - hardware.MAX_AGE))
+    _, old = pair(report(observed=int(time.time()) - 365 * 86400))
     _, offline = pair(report())
     with ledger.db(write=True) as db:
         db.execute("update devices set last_seen=null where id=?", (offline,))
     plan = team.hardware_plan("demo", "build", tool="git")
-    assert not plan["recommended"]
+    assert plan["recommended"] == old
     assert {r["id"]: r["reason"] for r in plan["devices"]} == {
-        old: "hardware snapshot expired", offline: "offline"}
+        old: "eligible", offline: "offline"}
     coordinator.pause(True)
     assert not team.hardware_plan("demo", "build")["recommended"]
     assert not coordinator.snapshot()["jobs"]
+
+
+def test_old_snapshot_can_be_bound_and_used_through_launch(setup, tmp_path):
+    token, dev = pair()
+    bid = board()
+    ready(bid, "Lab")
+    saved = report(observed=int(time.time()) - 5 * 365 * 86400)
+    path = tmp_path / "inventory.json"
+    path.write_text(json.dumps(saved))
+    hardware.bind(dev, path, "Lab")
+    need = dict(tool="ffmpeg", system="linux", arch="arm64", gpus=1, threads=16, ram_gb=96)
+    plan = mcp_server.hardware_plan("demo", "build", **need)
+    assert plan["recommended"] == dev
+    spec = plan["devices"][0]["spec"]
+    assert spec["hardware_fresh"] and spec["hardware"] == saved
+    with ledger.db(write=True) as db:
+        db.execute("update gpu_stations set measured=0")
+    station = gpu.plan(bid)["stations"][0]
+    assert station["hardware_fresh"] and station["hardware"] == saved
+    assert station["reason"] == "needs benchmark"
+    rid = team.draft("demo", "build", "build", "verify", target=dev, requirements=need)
+    team.decide(rid, "release")
+    claim = team.exchange(token, "poll")
+    assert claim["task"]["id"] == rid
+    ref = dict(turn=claim["turn"], lease=claim["lease"])
+    assert team.exchange(token, "launch", **ref)["state"] == "running"
 
 
 def test_matching_history_and_pool_limits(setup):

@@ -1,4 +1,4 @@
-# FusionOpen 0.10 · Coordinator guide
+# FusionOpen 0.11 · Coordinator guide
 
 Use [Studio](STUDIO.md) when a goal spans several independent changes. Its
 boards share the coordinator, pause switch, worker locks and cluster limits.
@@ -16,7 +16,7 @@ Install the wheel with Python 3.11 or later in a dedicated environment. For a
 source checkout use `python -m pip install -e ".[mcp]"`. The MCP extra is optional.
 
 ```sh
-python -m pip install "fusionopen-0.10.0-py3-none-any.whl[mcp]"
+python -m pip install "fusionopen-0.11.0-py3-none-any.whl[mcp]"
 fo init
 fo doctor --no-probe
 fo project add ./game --name game --test "python -m pytest -q"

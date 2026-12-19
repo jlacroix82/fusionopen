@@ -14,6 +14,10 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Visual QA in 0.11.** [Review repeatable captures](VISUAL-QA.md) from
+  saved footage or an optional NVIDIA NOCA desktop. Reserve one workstation
+  per board session, compare matching frames and export published owner choices.
+  A local vision worker can advise on request. No model runs during capture.
 - **Studio in 0.10.** [Draft up to 128 local proposals](CONTINUITY.md), review
   them before editing, compare captures and save a verified private Git checkpoint.
   The dashboard tracks token reuse and request times when reported.
@@ -74,8 +78,8 @@ The executable has the dashboard built in. MCP support needs the pip install wit
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.10.0-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.10.0-py3-none-any.whl    # Windows
+pip install fusionopen-0.11.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.11.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,

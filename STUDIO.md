@@ -1,4 +1,4 @@
-# Studio · FusionOpen 0.10
+# Studio · FusionOpen 0.11
 
 A board is a goal, a fixed Git starting point and a set of tasks. Several
 editors can work at once. Only the integration step can advance the board's
@@ -7,6 +7,8 @@ review. The owner decides whether to merge the result into the project.
 
 See [proposal rounds and private checkpoints](CONTINUITY.md) for the optional
 read-only phase, token counts, portable handoffs and visual comparisons.
+
+For repeatable sampling and optional desktop control, see [Visual QA](VISUAL-QA.md).
 
 ## Start with one small change
 

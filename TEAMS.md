@@ -1,4 +1,4 @@
-# FusionOpen 0.10 · Pair your first worker
+# FusionOpen 0.11 · Pair your first worker
 
 For several editors on the same coordinator see [Studio](STUDIO.md). Peer
 messages there are advisory. Device pairing and remote execution still use

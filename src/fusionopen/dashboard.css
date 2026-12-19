@@ -138,6 +138,27 @@ pre {background:var(--bg); padding:14px; max-height:420px; overflow:auto; border
 .brief-group small {display:block}
 .capture-pair {display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px}
 .capture-pair img,.capture-pair video {display:block; width:100%; margin:6px 0; border-radius:8px}
+.qa-grid {display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:24px}
+.qa-grid h3 {margin:12px 0 6px}
+.qa-grid .between,.qa-desk .between,.qa-desk .actions,.qa-cues,.qa-measures {flex-wrap:wrap}
+.qa-grid>div {max-height:440px; overflow:auto; min-width:0}
+.qa-take,.qa-check,.qa-desk {border-top:1px solid var(--line); padding:12px 0; overflow-wrap:anywhere}
+.qa-cues,.qa-measures {display:flex; gap:7px; align-items:center; margin:8px 0; font-variant-numeric:tabular-nums}
+.qa-measures {background:var(--bg); padding:10px 12px; border-radius:8px}
+.qa-measures small {flex-basis:100%}
+.qa-cues button {font-size:13px; padding:4px 9px; color:var(--accent)}
+.qa-advice {padding-left:12px; border-left:3px solid var(--accent)}
+.qa-shot,.wipe-frames img {display:block; width:100%; border-radius:8px}
+.wipe-frames {position:relative; margin-top:12px}
+#wipe-b {position:absolute; inset:0; clip-path:inset(0 0 0 50%)}
+#split {width:100%; cursor:ew-resize}
+#toggle-wipe {margin:0 0 12px}
+.capture-pair[hidden] {display:none}
+#details:has(.qa-shot) {width:min(94vw,1100px); max-width:none; overflow-wrap:anywhere}
+@media(max-width:700px) {
+  .qa-grid {grid-template-columns:1fr; gap:10px}
+  .qa-grid>div {max-height:355px}
+}
 #details:has(.capture-pair) {width: min(94vw,1280px); max-width:none}
 @media(max-width:700px) {
   .slot-grid {grid-template-columns:repeat(16,1fr)}

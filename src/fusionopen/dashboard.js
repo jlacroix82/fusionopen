@@ -243,7 +243,9 @@ function map(full) {
   const devices = data.team.devices.filter(d=>d.state==="approved" && matches([d.name,d.project,...d.capabilities].join(" "))).map(d=>
     node("pc",d.name,[d.project,...d.capabilities,describe(d.spec),d.verified?"Probe verified":"Awaiting probe"].filter(Boolean).join(" · "),
          !d.online?"Offline":d.active?"Working":"Online",!d.online?"":d.active?"live":"ok")).join("");
-  const content = workers+projects+(devices?'<h3>Paired devices</h3>'+devices:"");
+  const stations=data.desktops.filter(d=>matches(d.name+" "+d.project+" NOCA desktop")).map(d=>desktopCard(d,full)).join("");
+  const content = workers+projects+(devices?'<h3>Paired devices</h3>'+devices:"")+
+    (stations?'<h3>NOCA desktops</h3>'+stations:"");
   html += '<div class="tree">'+(full || data.workers.length+data.projects.length<=7 ? content :
     '<details data-group="configured"><summary>Configured workers and projects</summary>'+content+'</details>')+'</div>';
   if (list.length) html += '<h3>Mapped resources</h3>'+list.map(resource).join("");
@@ -388,6 +390,7 @@ document.addEventListener("click",async e=>{
   const o = data.objectives.find(o=>o.id===id);
   try {
     if (kind==="edit") editor(data.resources.find(r=>r.id===id));
+    if (kind.startsWith("desk-")) await desktopAction(kind.slice(5),id);
     if (kind==="run") await inspect(id);
     if (kind.startsWith("sw-") && currentBoard && boardSelect.value===currentBoard.id)
       await studioAction(kind.slice(3),id,currentBoard);
@@ -1035,11 +1038,175 @@ function briefText(task) {
   } catch {}
   return task;
 }
+$("#register-desktop").onsubmit=async e=>{
+  e.preventDefault();
+  const form=e.currentTarget, name=form.elements.profile.value.trim();
+  if(await action("desktop/register",{name},"Registered "+name)) form.reset();
+};
+function desktopCard(d, full) {
+  const held = d.state==="reserved", off = d.state==="disabled", ready = d.state==="available";
+  const state = d.state==="available"?"Available":d.state;
+  const expires = d.expires?" · until "+new Date(d.expires*1000).toLocaleTimeString():"";
+  const mode = d.trigger?"Pinned replay button":"Observe only";
+  const seen = d.last_seen?"Last capture "+new Date(d.last_seen*1000).toLocaleString():"No completed captures";
+  return '<div class="qa-desk">'+node("pc",d.name,[d.project,mode].join(" · ")+expires,state,ready?"ok":"")+
+    (full?'<div class="between"><small>'+esc(seen)+'</small><div class="actions">'+
+      (ready?button("desk-reserve",d.name,"Reserve"):"")+(held?button("desk-release",d.name,"Release"):"")+
+      (off||ready?button("desk-manage",d.name,off?"Enable":"Disable"):"")+'</div></div>':"")+'</div>';
+}
+async function desktopAction(kind,name) {
+  const d=data.desktops.find(x=>x.name===name);
+  if(kind==="reserve") {
+    const boards=data.studios.filter(b=>b.project===d.project).map(b=>[b.id,b.goal+" · "+b.id]);
+    if(!boards.length) return flash("Create a Studio board for "+d.project+" first.");
+    studioForm("Reserve "+name,field("Studio board","board",boards)+
+      '<label>Minutes<input type="number" name="minutes" min="1" max="60" value="10" required></label>'+
+      '<small>Exclusive use for this board. Reservation makes no connection.</small>',
+      v=>api("desktop/reserve",{name,board:v.board,minutes:Number(v.minutes)}),"Reserve");
+  }
+  if(kind==="release" && confirm("Release "+name+" from "+d.board+"?"))
+    await action("desktop/release",{name,lease:d.lease},"Reservation released");
+  if(kind==="manage") await action("desktop/manage",{name,action:d.state==="disabled"?"enable":"disable"});
+}
+function qaDetails(q) {
+  const m=q.metrics;
+  return '<div class="qa-measures">'+badge(m.identical?"Identical":m.flagged?"Over limit":"Within limit",m.flagged?"warn":"")+
+    '<span>'+esc(m.changed_pct)+'% changed</span><small>Limit '+esc(m.limit)+'% · Mean error '+esc(m.mean_error)+
+    ' / 255 · Luma '+esc(m.luminance.join(" → "))+(m.region?" · Region "+esc(m.region.join(", ")):" · Full frame")+
+    (m.late_ms?" · "+esc(m.late_ms)+" ms late":"")+'</small></div>';
+}
+function qaWorkers(b) {
+  const allowed=data.projects.find(p=>p.name===b.project)?.workers||[];
+  return data.workers.filter(w=>w.proposals&&allowed.includes(w.name));
+}
+function qaPanel(b) {
+  const v=b.visual;
+  if(!v) return "";
+  const profiles=data.desktops.filter(d=>d.project===b.project);
+  const held=profiles.filter(d=>d.board===b.id && d.state==="reserved");
+  const files=qaSources(b);
+  const choices=qaWorkers(b);
+  const takes=v.takes.slice().reverse().map(t=>{
+    const f=t.frames[0];
+    return '<article class="qa-take"><div class="between"><strong>'+esc(t.replay)+'</strong>'+badge(t.revision.slice(0,8))+
+      '</div><small>'+esc(t.camera+" · "+f.size.join("×")+" · "+t.origin+" · "+t.id)+'</small>'+
+      '<div class="qa-cues">'+t.frames.map(x=>button("sw-frame",t.id+"@"+x.cue,(x.cue/1000).toFixed(3)+" s")).join("")+'</div></article>';
+  }).join("");
+  const checks=v.checks.map(q=>{
+    const p=b.library.pairs.find(p=>p.id===q.pair);
+    const r=v.reviews.find(r=>r.pair===q.pair);
+    const waiting=r&&["running","uncertain","queued"].includes(r.state);
+    return '<article class="qa-check"><div class="between"><strong>'+esc((q.cue/1000).toFixed(3))+' s</strong>'+
+      badge(p?.decision||"Awaiting owner")+'</div><p>'+esc(q.question)+'</p>'+qaDetails(q)+
+      (r?'<p class="qa-advice"><small>Advisory · '+esc(r.worker)+" · "+esc(r.status||r.state)+
+        (r.tokens!=null?" · "+esc(r.tokens)+" tokens":"")+'</small>'+esc(r.answer||"")+'</p>':"")+
+      '<div class="actions">'+button("sw-view",q.pair,"View A/B")+
+      (choices.length&&!waiting?button("sw-vision",q.pair,"Ask local vision"):"")+'</div></article>';
+  }).join("");
+  return '<section class="qa"><div class="between"><h2>Visual QA</h2><div class="actions">'+
+    (files.length&&data.visual_enabled?button("sw-sample",b.id,"Sample file"):"")+
+    (held.length&&data.visual_enabled?button("sw-capture",b.id,"Capture desktop"):"")+
+    (v.takes.length>1?button("sw-measure",b.id,"Compare takes","primary"):"")+
+    '</div></div><p>Match the replay, camera and cue times. Pixel changes highlight where to look. You decide which build works better.</p>'+
+    (!data.visual_enabled?'<small>Install fusionopen[visual] to process frames.</small>':"")+
+    '<div class="qa-grid"><div><h3>Capture sources</h3>'+
+    (profiles.length?profiles.map(d=>'<div class="between"><span>'+esc(d.name)+' · '+esc(d.state)+'</span>'+
+      (d.state==="available"?button("desk-reserve",d.name,"Reserve"):held.includes(d)?button("desk-release",d.name,"Release"):"")+'</div>').join("") :
+      '<small>Register a NOCA desktop in Network or use a saved clip.</small>')+
+    '<small>'+esc(data.video_sampling?"PNG and MP4":"PNG only · FFmpeg unavailable")+' · '+files.length+' source files linked</small>'+
+    (data.artifacts.some(f=>f.kind==="evidence"&&f.project===b.project&&!b.library.files.some(x=>x.id===f.id))?
+      button("sw-link",b.id,"Attach evidence"):"")+
+    '<h3>Replay takes · '+v.takes.length+'</h3>'+(takes||'<small>Attach a recording or reserve a desktop, then capture the same cues on each build.</small>')+
+    '</div><div><h3>Frame checks · '+v.checks.length+'</h3>'+(checks||'<small>After two takes, compare the full frame or focus on a region. No model runs automatically.</small>')+
+    '</div></div></section>';
+}
+function qaSources(b) {
+  const frames=new Set(b.visual.takes.flatMap(t=>t.frames.map(f=>f.id)));
+  return b.library.files.filter(f=>f.kind==="evidence"&&!frames.has(f.id));
+}
+function qaForm(b,desktop) {
+  const held=data.desktops.filter(d=>d.board===b.id&&d.state==="reserved");
+  const revisions=[...new Set([b.head,b.base,...b.items.map(i=>i.integrated).filter(Boolean)])].map(v=>[v,v]);
+  const latest=b.visual.takes.at(-1);
+  const source=desktop?field("Reserved desktop","name",held.map(d=>[d.name,d.name]))+
+    field("Displayed revision","revision",revisions)+
+    '<small>Use only a dedicated desktop. A full display screenshot can include other windows.</small>'+
+    (held.some(d=>d.trigger)?'<label><input type="checkbox" name="trigger"> Click the pinned replay button once</label>':""):
+    field("Linked evidence","aid",qaSources(b).map(f=>[f.id,f.label+" · "+f.revision.slice(0,8)]))+
+    '<label>Clip start in milliseconds<input type="number" name="start_ms" min="0" max="3600000" required value="0"></label>';
+  studioForm(desktop?"Capture from NOCA":"Sample linked evidence",source+
+    field("Replay ID or input hash","replay")+field("Camera","camera")+
+    '<label>Cues in milliseconds<input required name="cues" maxlength="100" placeholder="0, 1200, 2500"></label>'+
+    '<small>Up to 12 increasing times through 120000 ms. Use one cue for a PNG. '+
+    (desktop?"Time starts after the optional trigger. Inspect the desktop before retrying.":"MP4 sampling requires FFmpeg.")+'</small>',
+    async values=>{
+      if(!/^\s*\d+(\s*,\s*\d+)*\s*$/.test(values.cues)) throw Error("Enter comma-separated times in milliseconds.");
+      const args={...values,board:b.id,cues:values.cues.split(",").map(Number)};
+      if(desktop) {
+        const d=held.find(d=>d.name===args.name);
+        args.lease=d.lease;
+        args.trigger=Boolean(values.trigger);
+        if(!confirm((args.trigger?"Click the approved replay button once and capture ":"Capture ")+d.name+" now?")) throw Error("Cancelled");
+      } else args.start_ms=Number(values.start_ms);
+      await api(desktop?"qa/capture":"qa/sample",args);
+    },desktop?"Capture":"Sample");
+  if(latest) {
+    const fields=$("#studio-form").elements;
+    fields.replay.value=latest.replay;
+    fields.camera.value=latest.camera;
+    fields.cues.value=latest.frames.map(f=>f.cue).join(", ");
+  }
+}
+
+function qaMeasure(b) {
+  const choices=b.visual.takes.map(t=>[t.id,t.replay+" · "+t.revision.slice(0,8)+" · "+t.id]);
+  studioForm("Compare takes",field("Baseline","baseline",choices)+field("Candidate","candidate",choices.slice().reverse())+
+    field("What should a reviewer check?","question")+
+    '<label>Flag above this percentage of changed pixels<input name="limit" type="number" min="0" max="100" required value="10" step="any"></label>'+
+    '<small>A change of at least 16 levels in any RGB channel counts. A flag requests inspection.</small>'+
+    '<label>Optional region in pixels<input name="region" placeholder="x, y, width, height" maxlength="60"></label>',
+    values=>api("qa/compare",{...values,board:b.id,limit:Number(values.limit),
+      region:values.region.trim()?values.region.split(",").map(Number):null}),"Measure frames");
+}
+async function qaFrame(b,id) {
+  const [take,ms]=id.split("@"), cue=Number(ms);
+  const row=b.visual.takes.find(x=>x.id===take);
+  const frame=row.frames.find(x=>x.cue===cue);
+  const response=await fetch("/api/qa/frame",{method:"POST",headers:{"content-type":"application/json","x-fusionopen-token":TOKEN},
+    body:JSON.stringify({board:b.id,take,cue})});
+  if(!response.ok) throw Error((await response.json()).error);
+  const url=URL.createObjectURL(await response.blob());
+  modal(row.replay+" · "+ms+" ms",'<img class="qa-shot" alt="Captured frame" src="'+url+'"><p>'+
+    esc(row.camera+" · "+row.revision.slice(0,8)+" · "+frame.size.join("×"))+'</p><small>'+
+    esc((frame.latency==null?"File sample":"Request at "+frame.at+" ms · round trip "+frame.latency+" ms")+
+    " · SHA-256 "+frame.digest)+'</small>');
+  $("#details").addEventListener("close",()=>URL.revokeObjectURL(url),{once:true});
+}
+function askVision(b,id) {
+  studioForm("Request local vision review",field("Vision-capable worker","worker",qaWorkers(b).map(w=>[w.name,w.name+" · "+w.detail]))+
+    '<small>Queues one advisory image request through the selected loopback provider. Check that the worker supports images. You retain the decision.</small>',
+    values=>api("qa/review",{board:b.id,pair:id,...values}),"Queue review");
+}
+function attachWipe() {
+  const frames=$(".capture-pair").querySelectorAll("img");
+  if(frames.length!==2) return;
+  const a=$("#wipe-a"), b=$("#wipe-b");
+  a.src=frames[0].src;
+  b.src=frames[1].src;
+  $("#split").oninput=e=>b.style.clipPath="inset(0 0 0 "+e.target.value+"%)";
+  $("#toggle-wipe").onclick=()=>{
+    const section=$("#wipe");
+    section.hidden=!section.hidden;
+    $(".capture-pair").hidden=!section.hidden;
+    $("#toggle-wipe").textContent=section.hidden?"Slide to compare":"Show side by side";
+  };
+}
+
 function libraryView(b) {
   const l=b.library;
   if(!l) return "";
   const files=l.files.map(f=>'<p>'+esc(f.label)+'<small>'+esc(f.kind+" · "+f.name+" · "+f.revision.slice(0,8)+" · SHA-256 "+f.digest.slice(0,12))+'</small></p>').join("");
-  const pairs=l.pairs.map(p=>'<article class="studio-task"><div class="between">'+badge(p.decision||"awaiting review")+
+  const pairs=l.pairs.filter(p=>!b.visual.checks.some(q=>q.pair===p.id)).map(p=>'<article class="studio-task"><div class="between">'+badge(p.decision||"awaiting review")+
     button("sw-view",p.id,"View A/B")+'</div><p>'+esc(p.protocol)+'</p></article>').join("");
   const saves=l.saves.map(s=>'<p>'+esc(s.id)+'<small>'+esc(s.revision.slice(0,8)+" · "+new Date(s.created*1000).toLocaleString())+'</small></p>').join("");
   const linkable=data.artifacts.some(f=>f.project===b.project&&!l.files.some(x=>x.id===f.id));
@@ -1049,18 +1216,21 @@ function libraryView(b) {
     '</div>'+pairs+'<h3>Files</h3>'+(files||'<small>Register builds and captures with fo artifact add.</small>')+
     '<h3>Private snapshots</h3>'+(saves||'<small>No checkpoint yet. Saving captures the accepted Git tip and current board.</small>')+'</section>';
 }
-function studioForm(title, fields, submit) {
-  modal(title,'<form id="studio-form">'+fields+'<div class="actions"><button class="primary">Save</button></div><p id="studio-error" role="alert"></p></form>');
+function studioForm(title, fields, submit, label="Save") {
+  modal(title,'<form id="studio-form">'+fields+'<div class="actions"><button class="primary">'+esc(label)+'</button></div><p id="studio-error" role="alert"></p></form>');
   $("#studio-form").onsubmit=async e=>{
     e.preventDefault();
     const target=e.currentTarget;
-    target.querySelector("button").disabled=true;
+    const save=target.querySelector("button.primary");
+    if(save.disabled||save.hidden) return;
+    save.disabled=true;
+    $("#studio-error").textContent="Working…";
     try {
       await submit(Object.fromEntries(new FormData(target)));
-      $("#details").close();
+      if(target.isConnected) $("#details").close();
       await refresh();
     } catch(error) {
-      target.querySelector("button").disabled=false;
+      save.disabled=false;
       target.querySelector("#studio-error").textContent=error.message;
     }
   };
@@ -1084,12 +1254,17 @@ async function viewPair(b,p) {
         (media.type==="image/png"?'<img alt="'+side+'" src="'+url+'">':'<video playsinline muted controls src="'+url+'"></video>')+
         '<small>'+esc(file.revision.slice(0,8)+" · "+file.digest.slice(0,12))+'</small></div>');
     }
-    studioForm("Compare captures",'<p>'+esc(p.protocol)+'</p><div class="capture-pair">'+clips.join("")+'</div>'+
+    const q=b.visual.checks.find(x=>x.pair===p.id);
+    const wipe=q?qaDetails(q)+'<button id="toggle-wipe" type="button">Slide to compare</button>'+
+      '<div id="wipe" hidden><div class="wipe-frames"><img id="wipe-a" alt="Baseline"><img id="wipe-b" alt="Candidate"></div>'+
+      '<label>Before on the left · After on the right<input type="range" min="0" max="100" value="50" id="split"></label></div>':"";
+    studioForm("Compare captures",'<p>'+esc(p.protocol)+'</p>'+wipe+'<div class="capture-pair">'+clips.join("")+'</div>'+
       '<button type="button" id="play-both" hidden>Replay together</button><p>Hashes checked. Confirm the framing and timing match before judging.</p>'+
       (p.decision?'<p>Recorded preference · '+esc(p.decision)+'</p>':field("Preference","decision",
         [["inconclusive","Inconclusive"],["before","Before"],["after","After"],["tie","Tie"]])+field("Observation for project memory","reason")),
       values=>api("studio/judge",{pid:p.id,...values}));
     $("#studio-form button.primary").hidden=Boolean(p.decision);
+    if(q) attachWipe();
     const videos=[...document.querySelectorAll(".capture-pair video")];
     if(videos.length) {
       $("#play-both").hidden=false;
@@ -1101,6 +1276,10 @@ async function viewPair(b,p) {
 async function studioAction(kind,id,b) {
   const board=b.id, s=b.swarm, l=b.library;
   const submit=path=>values=>api("studio/"+path,{board,...values});
+  if(kind==="sample"||kind==="capture") qaForm(b,kind==="capture");
+  if(kind==="measure") qaMeasure(b);
+  if(kind==="frame") await qaFrame(b,id);
+  if(kind==="vision") askVision(b,id);
   if(kind==="prepare") await action("studio/prepare",{board,worker:$("#sw-worker").value},"Draft prepared");
   if(kind==="launch" && confirm("Send "+s.briefs.length+" planned briefs (including assigned source) to "+s.worker+
     " under current pool limits? Completed work will not be repeated. No edits will start.")) await action("studio/launch",{board});
@@ -1165,7 +1344,7 @@ function studioView(b) {
     '<div><strong>'+esc(e.kind)+(e.target?" → "+esc(e.target):"")+'</strong>'+
     (e.item?" · № "+(b.items.findIndex(i=>i.id===e.item)+1):"")+
     '<small>'+esc(e.detail)+'</small></div></article>').join("")+'</section>';
-  render("#board-view",head+proposalView(b,stat)+'<div class="columns"><div>'+items+'</div><div>'+libraryView(b)+people+events+'</div></div>');
+  render("#board-view",head+qaPanel(b)+proposalView(b,stat)+'<div class="columns"><div>'+items+'</div><div>'+libraryView(b)+people+events+'</div></div>');
 }
 async function loadBoard() {
   if(!data || $("#studio").hidden) return;

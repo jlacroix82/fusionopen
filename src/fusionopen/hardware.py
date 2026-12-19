@@ -181,11 +181,12 @@ def bind(device, report, station=None):
         if not d:
             raise ValueError("choose an approved device ID")
         if station is not None:
-            s = con.execute("""select g.name from gpu_stations g join studios b on b.id=g.board
-                               where g.name=? and b.project=?""", (station, d["project"])).fetchone()
+            # A physical workstation can serve a board outside the peer's project.
+            # Only this owner action associates a snapshot. Neither grant changes.
+            s = con.execute("select name from gpu_stations where name=?", (station,)).fetchone()
             if not s or con.execute("select 1 from hardware_profiles where station=? and device<>?",
                                     (station, device)).fetchone():
-                raise ValueError("choose an unlinked GPU workstation in the same project")
+                raise ValueError("choose an unlinked GPU workstation")
             station = s["name"]
         con.execute("""insert into hardware_profiles values(?,?,?) on conflict(device)
                        do update set station=excluded.station, data=excluded.data""",

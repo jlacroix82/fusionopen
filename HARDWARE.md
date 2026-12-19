@@ -33,8 +33,11 @@ fo hardware bind DEVICE_ID report.json --station render1
 fo hardware plan game sync-check --system linux --arch arm64 --threads 8 --tool git
 ```
 
-The optional station must be registered in the same project. Each bind
-replaces the snapshot and link. Omit the station to clear the link. Use
+Use the optional station only for a registered replay agent on that same
+physical machine. The station can serve a separate project. Only hardware
+observations carry across that link. The peer stays in its paired project
+and the station remains pinned to its board. Each bind replaces the snapshot
+and link. Omit the station to clear the link. Use
 `fo hardware forget DEVICE_ID` to remove both. Revoking a worker removes
 its profile. Forgetting a station leaves the peer snapshot intact.
 

@@ -83,12 +83,12 @@ def _status(con, d, b):
 
 
 def _public(con, d, b):
-    link = con.execute("""select p.data,p.device from hardware_profiles p join devices v on v.id=p.device
-                          where p.station=? and v.state='approved' and v.project=?""",
-                       (d["name"], b["project"])).fetchone()
+    link = con.execute("""select p.data,p.device,v.project from hardware_profiles p join devices v on v.id=p.device
+                          where p.station=? and v.state='approved'""", (d["name"],)).fetchone()
     data = json.loads(link["data"]) if link else None
-    return dict(_profile(d), state=_status(con, d, b), enabled=bool(d["enabled"]),
-                hardware=data, hardware_fresh=hardware.fresh(data), paired_device=link["device"] if link else None,
+    peer = link["device"] if link and link["project"] == b["project"] else None
+    return dict(_profile(d), project=b["project"], state=_status(con, d, b), enabled=bool(d["enabled"]),
+                hardware=data, hardware_fresh=hardware.fresh(data), paired_device=peer,
                 last_seen=d["seen"], measured=d["measured"],
                 benchmark=json.loads(d["benchmark"]) if d["benchmark"] else None)
 

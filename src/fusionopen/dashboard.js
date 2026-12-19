@@ -258,17 +258,17 @@ function map(full) {
 function machineCards() {
   const query=$("#filter").value.trim().toLowerCase();
   const cards=paired().map(d=>{
-    const s=d.spec, h=s.hardware, g=data.gpus.find(x=>x.paired_device===d.id);
-    if(![d.name,d.project,...d.capabilities,describe(s),g?.source,g?.benchmark?.device].join(" ").toLowerCase().includes(query)) return "";
+    const s=d.spec, h=s.hardware, g=data.gpus.find(x=>x.name===s.station);
+    if(![d.name,d.project,...d.capabilities,describe(s),g?.project,g?.source,g?.benchmark?.device].join(" ").toLowerCase().includes(query)) return "";
     const row=(title,body)=>'<div class="machine-row"><small>'+esc(title)+'</small><span>'+esc(body)+'</span></div>';
     const hardware=h?row("System",hardwareLabel(h))+
       ((h.accelerators||[]).map(c=>row(c.kind.toUpperCase(),c.name+" · driver "+c.driver)).join("")||row("GPU","Unknown"))+
       row("On PATH",h.tools.join(", ")||"None detected"):"<p>Hardware unknown. Ask the owner for a snapshot.</p>";
-    const replay=g?row("Replay",[g.name,g.source==="noca"?"NOCA":"Engine",g.state,
+    const replay=g?row("Replay",[g.project,g.source==="noca"?"NOCA":"Engine",g.state,
       g.benchmark?"p95 "+(g.benchmark.p95/1000).toFixed(2)+" ms":"Unmeasured"].join(" · ")):"";
     return '<article><div class="between"><strong>'+esc(d.name)+'</strong>'+
       badge(d.online?(d.active?"Working":"Online"):"Offline",d.online?"ok":"")+'</div>'+
-      hardware+row("Approved",d.capabilities.join(", "))+replay+
+      hardware+row("Approved",d.project+" · "+d.capabilities.join(", "))+replay+
       (h?'<small class="'+(s.hardware_fresh?"":"warn")+'">'+(s.hardware_fresh?"Observed ":"Expired ")+
           esc(new Date(h.observed*1000).toLocaleString())+'</small>':"")+'</article>';
   }).join("");

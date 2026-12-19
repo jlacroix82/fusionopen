@@ -176,6 +176,29 @@ def test_owner_link_does_not_grant_a_replay(setup, tmp_path):
     assert not team.hardware_plan("demo", "build", tool="git")["recommended"]
 
 
+def test_owner_can_share_physical_facts_without_cross_project_handoffs(setup, tmp_path):
+    projects = config.load_projects()
+    projects["other"] = config.Project("other", tmp_path, isolation="none")
+    config.save_projects(projects)
+    bid = board()
+    ready(bid, "Station", "noca", p95=21000)
+    token = secrets.token_hex(32)
+    d = team.enroll("peer", "other", ["hermes"], token, {"models": ["private-model"]})
+    team.approve(d["id"], d["code"])
+    file = tmp_path / "hardware.json"
+    file.write_text(json.dumps(report()))
+    hardware.bind(d["id"], file, "Station")
+    p = gpu.plan(bid, 30, "noca")
+    assert p["selected"] == "Station" and p["stations"][0]["hardware"]["threads"] == 20
+    assert p["stations"][0]["paired_device"] is None and "private-model" not in json.dumps(p)
+    assert not team.hardware_plan("demo", "hermes")["devices"]
+    with pytest.raises(ValueError, match="project"):
+        team.draft("demo", "hermes", "check", "criteria", target=d["id"])
+    rid = team.draft("demo", "hermes", "check", "criteria", requirements={"tool": "git"})
+    team.decide(rid, "release")
+    assert team.exchange(token, "poll")["state"] == "idle"
+
+
 def test_local_cli_rules_explicit_and_execution_check(fo_home, monkeypatch):
     write_config(fo_home, {"native": dict(type="cli", preset="codex", requires={"system": "linux", "tool": "git"}),
                            "other": dict(type="cli", preset="codex", requires={"system": "windows"})},

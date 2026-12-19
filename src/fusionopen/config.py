@@ -147,6 +147,7 @@ class Worker:
 
     pool: str | None = None
     units: int = 1
+    requires: dict | None = None
 
     @property
     def profile_dir(self) -> Path:
@@ -212,6 +213,15 @@ def _worker(name: str, d: dict[str, Any]) -> Worker:
     if unknown:
         raise ValueError(f"worker {name}: unknown keys {sorted(unknown)}")
     w = Worker(name=name, **d)
+    if w.requires is not None:
+        from . import fleet, hardware
+        if (w.type != "cli" or not isinstance(w.requires, dict) or not w.requires
+                or set(w.requires) - {"system", "arch", "threads", "tool", "ram_gb", "gpus"}):
+            raise ValueError(f"worker {name}: requires accepts local CLI hardware constraints only")
+        tags = w.requires.copy()
+        for key in ("ram_gb", "gpus"):
+            fleet.integer(tags.pop(key, 0))
+        hardware.constraints(**tags)
     if w.pool is not None:
         from .fleet import label
         label(w.pool)

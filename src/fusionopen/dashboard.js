@@ -218,9 +218,9 @@ function map(full) {
   const matches = text => !query || text.toLowerCase().includes(query);
   const workers = data.workers.filter(w=>w.enabled && matches(w.name+" "+w.type+" "+w.detail)).map(w=>{
     const active = data.queue.jobs.find(j=>["running","uncertain"].includes(j.state) && j.plan.workers.includes(w.name));
-    return node("bot",w.name,[w.type==="api"?"Inference":"CLI",w.detail,active?.project].filter(Boolean).join(" · "),
-      active?(active.state==="uncertain"?"Uncertain":"Reserved"):w.cooling?"Cooldown":w.installed===false?"Missing":"Configured",
-      active?"warn":w.installed===false?"bad":"");
+    return node("bot",w.name,[w.type==="api"?"Inference":"CLI",w.detail,active?.project,w.requires && describe(w.requires),w.hardware_issue].filter(Boolean).join(" · "),
+      active?(active.state==="uncertain"?"Uncertain":"Reserved"):w.cooling?"Cooldown":w.hardware_issue?"Incompatible":w.installed===false?"Missing":"Configured",
+      active?"warn":w.installed===false||w.hardware_issue?"bad":"");
   }).join("");
   const projects = data.projects.filter(p=>matches(p.name+" project")).map(p=>
     node("folder",p.name,p.isolation==="worktree"?"Git worktree":"In-place edits",p.test?"Check set":"No check",p.test?"ok":"warn")).join("");
@@ -240,7 +240,7 @@ function map(full) {
   const list = query ? data.resources.filter(r=>matches([r.name,r.notes,...r.roles.map(k=>roles[k])].join(" "))) : (children.get("")||[]);
   let html = node("db","Coordinator · This computer","Local queue · "+(data.orchestrator.model || data.orchestrator.kind || "rules"),
                   data.queue.paused?"Paused":"Online",data.queue.paused?"warn":"ok");
-  const devices = data.team.devices.filter(d=>d.state==="approved" && matches([d.name,d.project,...d.capabilities].join(" "))).map(d=>
+  const devices = data.team.devices.filter(d=>d.state==="approved" && matches([d.name,d.project,...d.capabilities,describe(d.spec)].join(" "))).map(d=>
     node("pc",d.name,[d.project,...d.capabilities,describe(d.spec),d.verified?"Probe verified":"Awaiting probe"].filter(Boolean).join(" · "),
          !d.online?"Offline":d.active?"Working":"Online",!d.online?"":d.active?"live":"ok")).join("");
   const stations=data.desktops.filter(d=>matches(d.name+" "+d.project+" NOCA desktop")).map(d=>desktopCard(d,full)).join("");
@@ -255,7 +255,26 @@ function map(full) {
   if (!full) html += '<small>Mapped resources are for planning. Adding one grants no access.</small>';
   return html;
 }
-$("#filter").oninput = () => render("#fullmap",map(true));
+function machineCards() {
+  const query=$("#filter").value.trim().toLowerCase();
+  const cards=paired().map(d=>{
+    const s=d.spec, h=s.hardware, g=data.gpus.find(x=>x.name===s.station);
+    if(![d.name,d.project,...d.capabilities,describe(s),g?.project,g?.source,g?.benchmark?.device].join(" ").toLowerCase().includes(query)) return "";
+    const row=(title,body)=>'<div class="machine-row"><small>'+esc(title)+'</small><span>'+esc(body)+'</span></div>';
+    const hardware=h?row("System",hardwareLabel(h))+
+      ((h.accelerators||[]).map(c=>row(c.kind.toUpperCase(),c.name+" · driver "+c.driver)).join("")||row("GPU","Unknown"))+
+      row("On PATH",h.tools.join(", ")||"None detected"):"<p>Hardware unknown. Ask the owner for a snapshot.</p>";
+    const replay=g?row("Replay",[g.project,g.source==="noca"?"NOCA":"Engine",g.state,
+      g.benchmark?"p95 "+(g.benchmark.p95/1000).toFixed(2)+" ms":"Unmeasured"].join(" · ")):"";
+    return '<article><div class="between"><strong>'+esc(d.name)+'</strong>'+
+      badge(d.online?(d.active?"Working":"Online"):"Offline",d.online?"ok":"")+'</div>'+
+      hardware+row("Approved",d.project+" · "+d.capabilities.join(", "))+replay+
+      (h?'<small class="'+(s.hardware_fresh?"":"warn")+'">'+(s.hardware_fresh?"Observed ":"Expired ")+
+          esc(new Date(h.observed*1000).toLocaleString())+'</small>':"")+'</article>';
+  }).join("");
+  render("#hardware-list",cards||"<p>"+(query?"No matching devices.":"Pair a device to compare its hardware and tools.")+"</p>");
+}
+$("#filter").oninput = () => {render("#fullmap",map(true));machineCards();};
 const form = $("#resource"), rf = form.elements;
 $("#roles").innerHTML = Object.entries(roles).map(([k,v])=>'<label><input name="roles" type="checkbox" value="'+k+'"> '+v+'</label>').join("");
 function editor(r) {
@@ -443,7 +462,7 @@ async function refresh() {
     if (!initialized) { wizard(!data.objectives.length); initialized = true; }
     goals(); tables(); teamView();
     loadBoard();
-    render("#map",map(false)); render("#fullmap",map(true));
+    render("#map",map(false)); render("#fullmap",map(true)); machineCards();
   } catch (error) {
     $("#service").textContent = "Disconnected";
     $("#service").className = "pill bad";
@@ -476,10 +495,12 @@ function pairPrompt() {
   if (model && !/^[a-zA-Z0-9][a-zA-Z0-9_.:+/-]{0,119}$/.test(model)) help="Enter a valid model ID.";
   if (![gpus,ram].every(n=>Number.isInteger(n)&&n>=0&&n<=65536)) help="Check the GPU and memory values.";
   $("#pair-command").textContent = help || 'fo join --url '+endpoint.url+' --pin '+endpoint.pin+' --project "'+project+'" --offer '+tags.join(",")+
-    (model?" --model "+model:"")+(pool?" --pool "+pool:"")+(gpus?" --gpus "+gpus:"")+(ram?" --ram-gb "+ram:"");
+    (model?" --model "+model:"")+(pool?" --pool "+pool:"")+(gpus?" --gpus "+gpus:"")+(ram?" --ram-gb "+ram:"")+
+    ($("#pair-hardware").checked?" --share-hardware":"");
   $("#copy-pair").disabled = !!help;
 }
 $("#pair-project").onchange = $("#pair-offer").oninput = pairPrompt;
+$("#pair-hardware").onchange=pairPrompt;
 for (const s of ["#pair-model","#pair-ram","#pair-gpus","#pair-pool"]) $(s).oninput=pairPrompt;
 $("#copy-pair").onclick = async () => {
   try { await navigator.clipboard.writeText($("#pair-command").textContent); flash("Pairing command copied"); }
@@ -509,8 +530,34 @@ hf.target.onchange=()=>{
 };
 hf.pool.onchange=()=>hf.units.value=hf.pool.value?1:0;
 let handoffKey;
+function fitRequirements() {
+  return {model:hf.model.value.trim(),pool:hf.pool.value,units:Number(hf.units.value),gpus:Number(hf.gpus.value),
+    ram_gb:Number(hf.ram_gb.value),threads:Number(hf.threads.value),system:hf.system.value,
+    arch:hf.arch.value,tool:hf.tool.value};
+}
+let fitRequest=0;
+function clearFit() { fitRequest++; $("#hardware-fit").textContent=""; }
+$("#handoff-form").addEventListener("input",e=>{
+  if(!["need","criteria"].includes(e.target.name)) clearFit();
+});
+$("#check-fit").onclick=async ()=>{
+  const seq=++fitRequest, out=$("#hardware-fit");
+  out.textContent="Checking…";
+  try {
+    const result=await api("hardware/plan",{project:hf.project.value,capability:hf.capability.value,...fitRequirements()});
+    if(seq!==fitRequest) return;
+    out.innerHTML='<small>All approved devices in this project. Choose a target above to pin it.</small>'+
+      (result.capability==="hermes"?"<small>Hermes reviews text only. A detected tool does not grant command access.</small>":"")+
+      (result.devices.map(d=>'<div class="between"><span>'+esc(d.name)+'</span>'+
+        badge(d.id===result.recommended?"Recommended":d.reason,d.reason==="eligible"?"ok":"warn")+'</div>').join("")||
+        "<p>No devices approved.</p>");
+  } catch(error) { if(seq===fitRequest) out.textContent=error.message; }
+};
 function compose(d) {
   $("#handoff-form").reset();
+  clearFit();
+  for(const [field,key] of [["system","systems"],["arch","arches"],["tool","tools"]])
+    options(hf[field],data.hardware[key].map(n=>[n,n]),"Any");
   handoffKey = newKey();
   firstProject(hf.project);
   if (d) {
@@ -530,8 +577,7 @@ $("#handoff-form").onsubmit = async e=>{
     const sync=hf.capability.value==="sync-check";
     await api("team/draft",{project:hf.project.value,capability:hf.capability.value,need:hf.need.value,criteria:hf.criteria.value,
       run_id:hf.run_id.value||null,target:hf.target.value||null,request_key:handoffKey,
-      requirements:{model:hf.model.value.trim(),pool:hf.pool.value,units:Number(hf.units.value),
-        gpus:Number(hf.gpus.value),ram_gb:Number(hf.ram_gb.value),
+      requirements:{...fitRequirements(),
         asset:sync?hf.asset.value||null:null,return_mb:sync?Number(hf.return_mb.value):0}});
     $("#handoff-editor").close();
     page("team");
@@ -674,8 +720,15 @@ document.addEventListener("click",async e=>{
 const stamp = ts=>new Date(ts*1000).toLocaleString();
 const bytes = n => n>=1073741824 ? (n/1073741824).toFixed(1)+" GiB" :
   n>=1048576 ? (n/1048576).toFixed(1)+" MiB" : n>=1024 ? (n/1024).toFixed(1)+" KiB" : n+" B";
+function hardwareLabel(h) {
+  return [h.system,h.arch,h.threads?h.threads+" threads":"CPU count unknown",
+    h.ram_mib?(h.ram_mib/1024).toFixed(1)+" GiB RAM":"RAM unknown"].join(" · ");
+}
 function describe(s) {
+  const h=s.hardware;
   return [s.pool && (s.pool+(s.units?" × "+s.units:"")),s.gpus && s.gpus+" GPU",s.ram_gb && s.ram_gb+" GiB",
+          s.system,s.arch,s.threads && s.threads+" threads",s.tool,h && hardwareLabel(h),
+          ...(h?.accelerators||[]).map(c=>c.name),...(h?.tools||[]),s.station,h && !s.hardware_fresh && "Snapshot expired",
           s.model,...(s.models||[])].filter(Boolean).join(" · ");
 }
 function fileInput(label) {

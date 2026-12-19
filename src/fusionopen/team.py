@@ -12,7 +12,7 @@ import secrets
 import time
 import uuid
 
-from . import artifacts, config, coordinator, fleet, ledger, worktree
+from . import artifacts, config, coordinator, fleet, hardware, ledger, worktree
 
 PAIR_SECONDS = 600
 LEASE_SECONDS = 90
@@ -109,7 +109,11 @@ def enroll(name, project, capabilities, token, spec=None):
     if not isinstance(capabilities, list) or not 1 <= len(capabilities) <= 16:
         raise ValueError("provide 1–16 capabilities")
     tags = sorted({_tag(c) for c in capabilities})
-    details = fleet.spec(**(spec or {}))
+    if spec is not None and not isinstance(spec, dict):
+        raise ValueError("invalid pairing details")
+    fields = dict(spec or {})
+    profile = hardware.validate(fields.pop("hardware")) if "hardware" in fields else None
+    details = fleet.spec(**fields)
     if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}", token):
         raise PermissionError("invalid credential")
     did, code, now = _id("device"), secrets.token_hex(5).upper(), time.time()
@@ -123,7 +127,10 @@ def enroll(name, project, capabilities, token, spec=None):
                       values(?,?,?,?,?,?,?,'pending')""",
                    (did, name, project, json.dumps(tags), digest(token), digest(code), now))
         db.execute("delete from device_specs where device not in (select id from devices)")
+        db.execute("delete from hardware_profiles where device not in (select id from devices)")
         db.execute("insert into device_specs values(?,?)", (did, json.dumps(details)))
+        if profile:
+            db.execute("insert into hardware_profiles values(?,null,?)", (did, json.dumps(profile)))
     return {"id": did, "code": code, "expires": now + PAIR_SECONDS}
 
 
@@ -193,6 +200,7 @@ def revoke(did):
     with ledger.db(write=True) as db:
         d = _device(db, did)
         db.execute("update devices set state='revoked',code_hash=null where id=?", (did,))
+        db.execute("delete from hardware_profiles where device=?", (did,))
         _expire(db, did)
         _event(db, d["project"], did, "device.revoked")
 
@@ -210,9 +218,11 @@ def _insert(db, *, project, capability, need, criteria, revision, target=None, o
         raise ValueError("sync-check requires a Git revision")
     if target:
         device = _device(db, target)
-        if (device["state"] != "approved" or device["project"] != project
-                or not fleet.compatible(device, spec, capability)):
+        if device["state"] != "approved" or device["project"] != project:
             raise ValueError("target lacks this project or capability")
+        reason = fleet.exclusion(device, spec, capability)
+        if reason:
+            raise ValueError("target lacks this project or capability: " + reason)
     if objective and not db.execute("select 1 from objectives where id=? and project=?",
                                     (objective, project)).fetchone():
         raise ValueError("objective must belong to this project")
@@ -343,11 +353,15 @@ def _blocked(db, r):
         "select 1 from objectives where id=? and paused=0", (r["objective"],)).fetchone())
 
 
+def _busy(db, did):
+    return db.execute("""select 1 from remote_turns t join handoffs h on h.turn=t.id
+                         where t.device=? and h.state in ('reserved','running','uncertain')""",
+                      (did,)).fetchone()
+
+
 def _reserve(db, device):
     did = device["id"]
-    if db.execute("""select 1 from remote_turns t join handoffs h on h.turn=t.id
-                     where t.device=? and h.state in ('reserved','running','uncertain')""",
-                  (did,)).fetchone():
+    if _busy(db, did):
         return {"state": "busy"}
     if coordinator._paused(db):
         return {"state": "paused"}
@@ -446,7 +460,7 @@ def exchange(token, op, *, turn=None, lease=None, report=None, **payload):
             return artifacts.upload(db, r, spec, turn, **payload)
         now = time.time()
         if op == "launch" and t["state"] == "reserved":
-            if _blocked(db, r):
+            if _blocked(db, r) or not fleet.compatible(d, fleet.get(db, r["id"]), r["capability"]):
                 db.execute("update remote_turns set state='expired',finished=? where id=?", (now, turn))
                 _transition(db, r, "queued", turn=None)
                 return {"state": "paused"}
@@ -460,6 +474,34 @@ def exchange(token, op, *, turn=None, lease=None, report=None, **payload):
         else:
             raise ValueError("unexpected operation for this turn")
         return {"state": "running"}
+
+
+def hardware_plan(project, capability, **requirements):
+    """Read-only. The poller uses the same restrictions and honors any explicit device pin."""
+    _project(project)
+    _tag(capability)
+    need = fleet.requirements(**requirements)
+    rows = []
+    with ledger.db() as db:
+        db.execute("begin")
+        paused, room = coordinator._paused(db), fleet.room(db, need)
+        now = time.time()
+        for did, in db.execute("select id from devices where project=? and state='approved' order by id", (project,)):
+            d = _device(db, did)
+            online = bool(d["last_seen"] and 0 <= now - d["last_seen"] < LEASE_SECONDS)
+            busy = _busy(db, did)
+            last = db.execute("""select max(h.updated) from handoffs h join remote_turns t on h.turn=t.id
+                                 where t.device=? and h.capability=? and h.state='complete' and t.state='done'""",
+                              (did, capability)).fetchone()[0]
+            reason = fleet.exclusion(d, need, capability) or (
+                "dispatch paused" if paused else "offline" if not online else "busy" if busy else
+                "pool full" if not room else "eligible")
+            rows.append(dict(id=did, name=d["name"], spec=d["spec"], capabilities=d["capabilities"],
+                             online=online, reason=reason, last_accepted=last, verified=bool(d["verified"])))
+    eligible = [r for r in rows if r["reason"] == "eligible"]
+    best = max(eligible, key=lambda r: (r["last_accepted"] or 0, r["verified"]), default=None)
+    return dict(project=project, capability=capability, requirements=need, advisory=True,
+                recommended=best["id"] if best else None, devices=rows)
 
 
 def snapshot():

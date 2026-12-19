@@ -688,6 +688,8 @@ def main(argv=None):
     qa_cli.commands(sub)
     from . import gpu_agent
     gpu_agent.commands(sub)
+    from . import hardware
+    hardware.commands(sub)
     studio_commands(sub)
     evidence_commands(sub)
     a = p.parse_args(argv)

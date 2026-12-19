@@ -15,7 +15,7 @@ from importlib import resources
 from urllib.parse import parse_qs, quote, urlparse
 
 from . import (artifacts, audit, briefing, config, coordinator, desktops, director, engine, evidence, fleet,
-               gpu, inventory, ledger, objectives, schedule, studio, team, visual, worktree)
+               gpu, hardware, inventory, ledger, objectives, schedule, studio, team, visual, worktree)
 from .adapters import cli_agent
 
 TOKEN = secrets.token_urlsafe(24)
@@ -31,6 +31,8 @@ def state() -> dict:
         if w.type == "cli":
             row["installed"] = cli_agent.is_installed(w)
             row["transport"] = w.transport
+            row["requires"] = w.requires
+            row["hardware_issue"] = hardware.local_issue(w)
         row["proposals"] = bool(w.enabled and w.type == "api" and w.pool and
                                 cfg.providers.get(w.provider, {}).get("kind") == "loopback")
         workers.append(row)
@@ -49,6 +51,7 @@ def state() -> dict:
         "resources": inventory.listing(),
         "desktops": desktops.listing(),
         "gpus": gpu.listing(),
+        "hardware": {"systems": hardware.SYSTEMS, "arches": hardware.ARCHES, "tools": hardware.TOOLS},
         "video_sampling": bool(shutil.which("ffmpeg")),
         "visual_enabled": visual.available(),
         "inbox": ledger.inbox(),
@@ -228,6 +231,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if path == "/api/team/draft":
                 return self._send(200, {"id": team.draft(**body)})
+            if path == "/api/hardware/plan":
+                return self._send(200, team.hardware_plan(**body))
             if path == "/api/team/brief":
                 return self._send(200, team.brief(**body))
             if path == "/api/team/remember":

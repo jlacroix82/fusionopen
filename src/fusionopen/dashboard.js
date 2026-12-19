@@ -244,7 +244,9 @@ function map(full) {
     node("pc",d.name,[d.project,...d.capabilities,describe(d.spec),d.verified?"Probe verified":"Awaiting probe"].filter(Boolean).join(" · "),
          !d.online?"Offline":d.active?"Working":"Online",!d.online?"":d.active?"live":"ok")).join("");
   const stations=data.desktops.filter(d=>matches(d.name+" "+d.project+" NOCA desktop")).map(d=>desktopCard(d,full)).join("");
+  const gpus=data.gpus.filter(d=>matches([d.name,d.source,"GPU",d.benchmark?.device,d.replay].join(" "))).map(d=>gpuCard(d,full)).join("");
   const content = workers+projects+(devices?'<h3>Paired devices</h3>'+devices:"")+
+    (gpus?'<h3>GPU workstations</h3>'+gpus:"")+
     (stations?'<h3>NOCA desktops</h3>'+stations:"");
   html += '<div class="tree">'+(full || data.workers.length+data.projects.length<=7 ? content :
     '<details data-group="configured"><summary>Configured workers and projects</summary>'+content+'</details>')+'</div>';
@@ -391,6 +393,7 @@ document.addEventListener("click",async e=>{
   try {
     if (kind==="edit") editor(data.resources.find(r=>r.id===id));
     if (kind.startsWith("desk-")) await desktopAction(kind.slice(5),id);
+    if (kind.startsWith("gpu-")) await gpuAction(kind.slice(4),id);
     if (kind==="run") await inspect(id);
     if (kind.startsWith("sw-") && currentBoard && boardSelect.value===currentBoard.id)
       await studioAction(kind.slice(3),id,currentBoard);
@@ -1043,6 +1046,92 @@ $("#register-desktop").onsubmit=async e=>{
   const form=e.currentTarget, name=form.elements.profile.value.trim();
   if(await action("desktop/register",{name},"Registered "+name)) form.reset();
 };
+function gpuCard(d,full) {
+  const m=d.benchmark, ready=d.state==="ready", busy=["queued","running","uncertain"].includes(d.state);
+  const seen=d.last_seen?new Date(d.last_seen*1000).toLocaleString():"Never";
+  const state=d.state==="running"?"Rendering":d.state;
+  const method=d.source==="noca"?"NOCA":"Engine";
+  const stats=m?esc(m.device)+" · p95 "+(m.p95/1000).toFixed(2)+" ms":"No measurement";
+  const measured=m?new Date(d.measured*1000).toLocaleString():"";
+  return '<div class="qa-desk">'+node("pc",d.name,method+" · "+d.width+"×"+d.height+" · "+d.replay,
+    state,ready?"ok":d.state==="uncertain"?"bad":"")+
+    '<small>'+stats+(m?" · "+esc(measured):"")+'</small>'+
+    (full?'<div class="between"><small>Last contact · '+esc(seen)+'</small><div class="actions">'+
+      (ready||d.state==="needs benchmark"?button("gpu-benchmark",d.name,"Benchmark"):"")+
+      (!busy?button("gpu-manage",d.name,d.enabled?"Disable":"Enable"):"")+'</div></div>':"")+'</div>';
+}
+async function gpuAction(kind,id) {
+  const d=data.gpus.find(x=>x.name===id);
+  if(kind==="benchmark" && confirm("Measure one approved replay on "+id+" without recording?"))
+    await action("gpu/benchmark",{name:id},"Benchmark queued");
+  if(kind==="manage" && d) await action("gpu/manage",{name:id,action:d.enabled?"disable":"enable"});
+  if(kind==="cancel") {
+    const run=currentBoard?.gpu_runs.find(x=>x.id===id);
+    if(run) await action("gpu/manage",{name:run.station,run_id:id,action:"cancel"},"Assignment cancelled");
+  }
+}
+function gpuPanel(b) {
+  const stations=data.gpus.filter(x=>x.board===b.id);
+  if(!stations.length) return "";
+  const rows=stations.map(d=>{
+    const m=d.benchmark;
+    const line=d.source==="noca"?"NOCA":"Engine";
+    return '<article><div class="between"><strong>'+esc(d.name)+'</strong>'+badge(d.state,d.state==="ready"?"ok":"")+
+      '</div><small>'+line+' · '+d.width+'×'+d.height+' · '+esc(d.replay)+'</small>'+
+      (m?'<p>'+esc(m.device)+'</p><div class="gpu-stats">'+["p50","p95","p99"].map(key=>
+        '<div><small>'+key+'</small><strong>'+(m[key]/1000).toFixed(2)+' ms</strong></div>').join("")+
+        '</div><small>Measured '+esc(new Date(d.measured*1000).toLocaleString())+'</small>':"<p>Awaiting benchmark</p>")+
+      (["ready","needs benchmark"].includes(d.state)?'<div class="actions">'+button("gpu-benchmark",d.name,"Benchmark")+'</div>':"")+'</article>';
+  }).join("");
+  const history=b.gpu_runs.map(r=>'<div class="between"><span>'+esc(r.station)+' · '+esc(r.kind)+
+    (r.target?" · "+r.target+" fps":"")+' · '+esc(new Date(r.created*1000).toLocaleString())+'</span>'+
+    '<div class="actions">'+(r.kind==="capture"&&r.result?'<code>'+esc(r.result)+'</code>':"")+
+    (r.detail?'<small>'+esc(r.detail)+'</small>':"")+badge(r.state,r.state==="completed"?"ok":"")+
+    (r.state==="queued"?button("gpu-cancel",r.id,"Cancel"):"")+'</div></div>').join("");
+  return '<section class="gpu-panel"><div class="between"><h2>GPU workstations</h2>'+
+    button("sw-gpu",b.id,"Plan replay","primary")+'</div><p>Choose a frame budget and preview eligible machines. A capture adds a take to Visual QA.</p>'+
+    '<div class="gpu-grid">'+rows+'</div>'+(history?'<details data-group="gpu-runs" open><summary>Recent GPU runs</summary>'+
+    history+'</details>':"")+'</section>';
+}
+function gpuForm(b) {
+  const stations=data.gpus.filter(x=>x.board===b.id);
+  const seen=new Set(), presets=[];
+  for(const d of stations) {
+    const desc=d.replay+" · "+d.camera+" · "+d.width+"×"+d.height+" · "+d.cues.join(", ")+" ms";
+    if(!seen.has(desc)) presets.push([d.name,desc]);
+    seen.add(desc);
+  }
+  let choice,version=0;
+  studioForm("Plan GPU replay",field("Approved replay","preset",presets)+
+    '<label>Target fps<input type="number" min="1" max="240" value="60" name="fps" required></label>'+
+    field("Capture method","source",[["any","Fastest eligible"],["noca","NOCA only"],["engine","Engine only"]])+
+    '<div id="gpu-preview" aria-live="polite"></div><small>One pinned replay on the selected machine. No model or coding work will start.</small>',
+    async values=>{
+      if(!choice) throw Error("Preview the selection first");
+      const result=await api("gpu/assign",{board:b.id,...values,fps:Number(values.fps),expected:choice});
+      flash("Queued "+result.id+" on "+result.station);
+    },"Queue capture");
+  const form=$("#studio-form"), button=form.querySelector(".primary"), out=$("#gpu-preview");
+  const preview=async()=>{
+    const key=++version;
+    choice=null;
+    button.disabled=true;
+    out.textContent="Checking availability…";
+    const args=Object.fromEntries(new FormData(form));
+    try{
+      const r=await api("gpu/plan",{board:b.id,...args,fps:Number(args.fps)});
+      if(key!==version)return;
+      choice=r.selected;
+      out.innerHTML='<p><strong>'+esc(choice?"Selected "+choice:"No eligible workstation")+'</strong> · '+r.budget_ms+' ms budget</p>'+
+        r.stations.map(s=>'<div class="between"><span>'+esc(s.name)+
+          (s.benchmark?' · '+(s.benchmark.p95/1000).toFixed(2)+' ms p95':'')+'</span>'+
+          badge(s.reason,s.name===choice?"ok":"")+'</div>').join("");
+      button.disabled=!choice;
+    }catch(error){ if(key===version)out.textContent=error.message; }
+  };
+  form.addEventListener("input",preview);
+  preview();
+}
 function desktopCard(d, full) {
   const held = d.state==="reserved", off = d.state==="disabled", ready = d.state==="available";
   const state = d.state==="available"?"Available":d.state;
@@ -1172,13 +1261,15 @@ async function qaFrame(b,id) {
   const [take,ms]=id.split("@"), cue=Number(ms);
   const row=b.visual.takes.find(x=>x.id===take);
   const frame=row.frames.find(x=>x.cue===cue);
+  const source=row.origin.startsWith("NOCA · ")?"Held NOCA frame":
+    row.origin.startsWith("ENGINE · ")?"Engine snapshot":"File sample";
   const response=await fetch("/api/qa/frame",{method:"POST",headers:{"content-type":"application/json","x-fusionopen-token":TOKEN},
     body:JSON.stringify({board:b.id,take,cue})});
   if(!response.ok) throw Error((await response.json()).error);
   const url=URL.createObjectURL(await response.blob());
   modal(row.replay+" · "+ms+" ms",'<img class="qa-shot" alt="Captured frame" src="'+url+'"><p>'+
     esc(row.camera+" · "+row.revision.slice(0,8)+" · "+frame.size.join("×"))+'</p><small>'+
-    esc((frame.latency==null?"File sample":"Request at "+frame.at+" ms · round trip "+frame.latency+" ms")+
+    esc((frame.latency==null?source:"Request at "+frame.at+" ms · round trip "+frame.latency+" ms")+
     " · SHA-256 "+frame.digest)+'</small>');
   $("#details").addEventListener("close",()=>URL.revokeObjectURL(url),{once:true});
 }
@@ -1276,6 +1367,7 @@ async function viewPair(b,p) {
 async function studioAction(kind,id,b) {
   const board=b.id, s=b.swarm, l=b.library;
   const submit=path=>values=>api("studio/"+path,{board,...values});
+  if(kind==="gpu") gpuForm(b);
   if(kind==="sample"||kind==="capture") qaForm(b,kind==="capture");
   if(kind==="measure") qaMeasure(b);
   if(kind==="frame") await qaFrame(b,id);
@@ -1344,7 +1436,7 @@ function studioView(b) {
     '<div><strong>'+esc(e.kind)+(e.target?" → "+esc(e.target):"")+'</strong>'+
     (e.item?" · № "+(b.items.findIndex(i=>i.id===e.item)+1):"")+
     '<small>'+esc(e.detail)+'</small></div></article>').join("")+'</section>';
-  render("#board-view",head+qaPanel(b)+proposalView(b,stat)+'<div class="columns"><div>'+items+'</div><div>'+libraryView(b)+people+events+'</div></div>');
+  render("#board-view",head+gpuPanel(b)+qaPanel(b)+proposalView(b,stat)+'<div class="columns"><div>'+items+'</div><div>'+libraryView(b)+people+events+'</div></div>');
 }
 async function loadBoard() {
   if(!data || $("#studio").hidden) return;

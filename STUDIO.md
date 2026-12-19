@@ -1,4 +1,7 @@
-# Studio · FusionOpen 0.11
+# Studio · FusionOpen 0.12
+
+[GPU workstations](GPU.md) can run approved replays on a draft board. Use
+**Plan replay** to check the target frame rate and preview availability.
 
 A board is a goal, a fixed Git starting point and a set of tasks. Several
 editors can work at once. Only the integration step can advance the board's

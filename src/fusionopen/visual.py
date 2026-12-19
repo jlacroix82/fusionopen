@@ -66,7 +66,7 @@ def protocol(board, revision, replay, camera, cues):
                 camera=studio._text(camera, 80), cues=cues)
 
 
-def record(spec, origin, sample, finish=None):
+def record(spec, origin, sample, finish=None, *, commit=None):
     """Stage content by digest, then attach the complete sequence in one transaction."""
     board, revision = spec["board"], spec["revision"]
     sid = "take-" + uuid.uuid4().hex[:12]
@@ -98,6 +98,8 @@ def record(spec, origin, sample, finish=None):
         con.execute("insert into visual_sets values(?,?,?,?,?,?,?,?)",
                     (sid, board, revision, spec["replay"], spec["camera"], origin, json.dumps(staged), time.time()))
         studio.event(con, board, "visual.captured", f"{sid} · {origin} · {len(staged)} frames")
+        if commit:
+            commit(con, sid)
     return sid
 
 

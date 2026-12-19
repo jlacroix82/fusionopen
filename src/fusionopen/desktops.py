@@ -40,7 +40,8 @@ def register(name, project, url, ca, token_file, button=None, reference=None):
     ca, token_file = (str(Path(f).expanduser().absolute()) for f in (ca, token_file))
     noca.credentials(ca, token_file)
     with ledger.db(write=True) as con:
-        if con.execute("select 1 from desktops where name=? collate nocase or endpoint=?", (name, address)).fetchone():
+        if (con.execute("select 1 from desktops where name=? collate nocase or endpoint=?", (name, address)).fetchone()
+                or con.execute("select 1 from gpu_stations where name=?", (name,)).fetchone()):
             raise ValueError("workstation name or controller already registered")
         con.execute("insert into desktops(name,project,endpoint,ca,token_file,button) values(?,?,?,?,?,?)",
                     (name, project, address, ca, token_file, pin))

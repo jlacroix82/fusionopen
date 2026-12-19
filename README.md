@@ -14,6 +14,10 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **GPU workstations in 0.12.** [Benchmark and route a replay](GPU.md) using
+  its measured frame times, current availability and the requested capture method.
+  Inspect the selection before queuing one run. The optional Godot driver checks
+  a private NOCA screenshot against the rendered viewport at every cue.
 - **Visual QA in 0.11.** [Review repeatable captures](VISUAL-QA.md) from
   saved footage or an optional NVIDIA NOCA desktop. Reserve one workstation
   per board session, compare matching frames and export published owner choices.
@@ -78,8 +82,8 @@ The executable has the dashboard built in. MCP support needs the pip install wit
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.11.0-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.11.0-py3-none-any.whl    # Windows
+pip install fusionopen-0.12.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.12.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,

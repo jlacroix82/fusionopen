@@ -200,6 +200,18 @@ create table if not exists visual_checks (
 create table if not exists visual_reviews (
   job text primary key, pair text not null, worker text not null, answer text
 );
+create table if not exists gpu_stations (
+  name text primary key collate nocase, board text not null, revision text not null,
+  preset text not null, source text not null, enabled integer not null default 1,
+  session text, seen real, measured real, benchmark text
+);
+create table if not exists gpu_runs (
+  id text primary key, station text not null collate nocase, board text not null,
+  revision text not null, kind text not null, state text not null, created real not null,
+  started real, finished real, target integer, result text, detail text
+);
+create unique index if not exists one_gpu_run on gpu_runs(station) where state in ('queued','running');
+create index if not exists gpu_by_board on gpu_runs(board,created);
 """
 
 

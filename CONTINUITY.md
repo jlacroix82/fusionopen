@@ -1,4 +1,4 @@
-# Studio 0.11 · Local proposals and project handoffs
+# Studio 0.12 · Local proposals and project handoffs
 
 ## Plan without starting work
 

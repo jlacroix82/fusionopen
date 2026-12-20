@@ -269,6 +269,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/queue/cancel":
                 coordinator.cancel(body["id"])
                 return self._send(200, {"ok": True})
+            if path.startswith("/api/edge/"):
+                from . import onboarding
+                if path == "/api/edge/worker":
+                    return self._send(200, onboarding.worker(), "application/octet-stream")
+                methods = {"invite": onboarding.issue, "cancel": onboarding.cancel, "status": onboarding.status}
+                return self._send(200, methods[path.removeprefix("/api/edge/")](**body))
             if path.startswith("/api/registry/"):
                 from . import registry
                 methods = {"list": registry.listing, "save": registry.save, "remove": registry.remove,

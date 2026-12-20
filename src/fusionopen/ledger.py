@@ -92,6 +92,13 @@ create table if not exists device_registry (
 create table if not exists device_signals (
   device text primary key, received real not null, source text not null, sample text not null
 );
+create table if not exists edge_invites (
+  digest text primary key, id text unique not null, project text not null, capabilities text not null,
+  endpoint text not null, expires integer not null
+);
+create table if not exists edge_profiles (
+  device text primary key, benchmark text, measured real, sleeping integer not null default 1, next_wake real
+);
 create table if not exists handoff_specs (request text primary key, spec text not null);
 create table if not exists pools (
   name text primary key, capacity integer not null, reserved integer not null

@@ -18,6 +18,7 @@ from getpass import getpass
 import yaml
 
 from . import artifacts, briefing, config, fleet, hardware, ledger, peer, relay, team, worktree
+from .edge import _vitals
 
 
 def _path(profile):
@@ -132,23 +133,6 @@ def _pulse(profile, reference, stop):
             return
         except (OSError, http.client.HTTPException):
             continue
-
-
-def _vitals():
-    try:
-        import psutil
-    except ImportError:
-        raise ValueError("--share-vitals requires the fusionopen[vitals] extra") from None
-    sample = {"cpu": round(psutil.cpu_percent(interval=0.1))}
-    try:
-        battery = psutil.sensors_battery()
-    except (AttributeError, NotImplementedError, OSError):
-        battery = None
-    if battery and 0 <= battery.percent <= 100:
-        sample["battery"] = round(battery.percent)
-        if battery.power_plugged is not None:
-            sample["power"] = "plugged" if battery.power_plugged else "battery"
-    return sample
 
 
 def once(profile, *, share_vitals=False):

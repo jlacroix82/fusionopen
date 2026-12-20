@@ -12,27 +12,12 @@ import subprocess
 import time
 
 from . import ledger
+from .edge import _memory
 
 SYSTEMS = ("linux", "windows", "macos")
 ARCHES = ("x86_64", "arm64", "x86", "arm", "riscv64")
 TOOLS = ("git", "godot", "ffmpeg", "ffprobe", "blender", "hermes", "codex", "claude",
          "docker", "cmake", "ninja", "nvcc", "vulkaninfo", "bwrap", "xvfb", "ollama")
-
-
-def _memory():
-    """OS-visible physical memory, never a promise of free memory."""
-    if os.name == "nt":
-        import ctypes
-        # MEMORYSTATUSEX begins with two DWORDs followed by seven DWORDLONGs.
-        values = (ctypes.c_uint64 * 8)()
-        values[0] = ctypes.sizeof(values)
-        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(values)):
-            return values[1] // 2**20
-    elif hasattr(os, "sysconf"):
-        pages, size = os.sysconf("SC_PHYS_PAGES"), os.sysconf("SC_PAGE_SIZE")
-        if pages > 0 and size > 0:
-            return pages * size // 2**20
-    return None
 
 
 def _accelerators(lines):

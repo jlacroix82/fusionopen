@@ -132,7 +132,10 @@
   <div id="network" class="page" hidden>
     <div class="section-head"><div><h1>Network map</h1><p>Map a physical device or organize projects, pools and services.</p></div><button data-add>+ Add resource</button></div>
     <section id="registry">
-      <div class="between"><h2>Device registry</h2><button class="primary" id="device-add" disabled>+ Map device</button></div>
+      <div class="between"><h2>Device registry</h2><div class="line">
+        <button id="device-add" disabled>+ Map device</button>
+        <button class="primary" id="edge-open" disabled>Pair lightweight worker</button>
+      </div></div>
       <div class="inline">
         <input type="search" id="device-search" maxlength="100" placeholder="Search devices, rooms or capabilities" aria-label="Search devices">
         <select id="device-role" aria-label="Filter by device role"></select>
@@ -303,6 +306,7 @@
   <div class="between"><h2>New handoff</h2><button type="button" data-close>Close</button></div>
   <label>Project<select name="project" required></select></label>
   <label>Capability<input name="capability" required value="probe" maxlength="40" pattern="[a-z][a-z0-9_\-]{0,39}" list="offers"></label><datalist id="offers"></datalist>
+  <small id="edge-format"></small>
   <label>Send to<select name="target"></select></label>
   <label>Source revision<select name="run_id"></select></label>
   <div id="sync-options" hidden>
@@ -329,6 +333,43 @@
   <p class="bad" id="handoff-error" role="alert"></p>
   <div class="actions"><button class="primary">Save draft</button></div>
 </form></dialog>
+<dialog id="edge-editor" aria-labelledby="edge-title">
+  <div class="between"><h2 id="edge-title">Lightweight worker</h2><button data-close>Close</button></div>
+  <p>Give a spare device one small job each time it wakes. It needs Python 3.11 or newer and access to the private relay.</p>
+  <div class="edge-step">
+    <strong>1 · Transfer the worker</strong>
+    <small>Save this file on the new device. It runs without Hermes, a model or a package installation.</small>
+    <button class="small" id="edge-download">Download fo-edge.py</button>
+  </div>
+  <div class="edge-step">
+    <strong>2 · Choose what to share</strong>
+    <form id="edge-options">
+      <label>Project<select required id="edge-project"></select></label>
+      <label><input type="checkbox" checked disabled> Connection test</label>
+      <label><input type="checkbox" name="capability" value="edge-text"> Text statistics and checksum</label>
+      <label><input type="checkbox" name="capability" value="edge-frames"> Frame times and 60 fps budget</label>
+      <small id="edge-help">Only released inputs are sent. No shell access, source files or shared notes.</small>
+      <button class="primary" id="edge-create">Create single-use QR</button>
+    </form>
+    <div id="edge-issued" hidden>
+      <small id="edge-scope"></small>
+      <img id="edge-qr" alt="Private one-use pairing QR code">
+      <small id="edge-remaining"></small>
+      <div class="line"><button id="edge-copy" class="small">Copy invitation</button>
+        <button id="edge-file" class="small">Save text file</button>
+        <button id="edge-cancel" class="small">Cancel invitation</button></div>
+      <small>Keep this invitation private. Scan the QR and paste the text into the worker prompt. Alternatively use <code>--file invite.txt</code>. Closing cancels an unused invitation.</small>
+    </div>
+  </div>
+  <div class="edge-step">
+    <strong>3 · Pair and confirm</strong>
+    <pre>python fo-edge.py pair --name spare</pre>
+    <small>Pairing shares basic hardware and two short benchmark results. Add <code>--private</code> to skip both. Check the device ID, then enter the separate code in Inbox.</small>
+    <pre>python fo-edge.py run --every 300</pre>
+    <small>After approval, this checks every five minutes. Omit <code>--every 300</code> to wake just once.</small>
+  </div>
+  <p role="status" id="edge-message"></p>
+</dialog>
 <dialog id="device-editor"><form id="device-form">
   <div class="between"><h2 id="device-title">Map a device</h2><button type="button" data-close>Close</button></div>
   <small id="device-identity"></small>

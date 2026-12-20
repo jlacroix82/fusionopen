@@ -210,6 +210,11 @@ def compare(name, baseline, candidate):
     require(identifier(baseline) < identifier(candidate), "choose an earlier baseline")
     src = source(name)
     old, new = _read(lambda: (src.verify(baseline), src.verify(candidate)))
+    return comparison(old, new)
+
+
+def comparison(old, new):
+    """Compare records already verified by the same source."""
     deltas, withheld = {}, []
     for key in sorted(old["metrics"].keys() | new["metrics"].keys()):
         a, b = old["metrics"].get(key), new["metrics"].get(key)

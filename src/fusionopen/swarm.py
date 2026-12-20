@@ -47,6 +47,8 @@ def _inputs(project, rev, files):
 def _prefix(b, item, p):
     shared = dict(project=b["project"], revision=b["head"], goal=b["goal"],
                   criteria=b["criteria"], memory=b["memory"])
+    if b.get("gate"):
+        shared["quality_limits"] = b["gate"]["rules"]
     section = dict(task=item["task"], source=_inputs(p, b["head"], item["files"]))
     return INSTRUCTION + json.dumps(shared, ensure_ascii=False) + "\n" + json.dumps(section, ensure_ascii=False)
 

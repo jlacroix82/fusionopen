@@ -135,6 +135,13 @@ create index if not exists director_history on director_reviews(objective,seq);
 create table if not exists experiments (
   name text primary key, folder text not null, format text not null, frames integer not null
 );
+create table if not exists quality_reports (
+  id text primary key, experiment text not null, created real not null, report text not null
+);
+create index if not exists quality_history on quality_reports(experiment,created desc);
+create table if not exists studio_gates (
+  board text primary key, report text not null, rules text not null
+);
 create table if not exists review_sources (
   objective text primary key, experiment text not null, baseline integer not null,
   candidate integer not null, comparison text not null, challenged text

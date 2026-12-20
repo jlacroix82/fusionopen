@@ -269,6 +269,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/queue/cancel":
                 coordinator.cancel(body["id"])
                 return self._send(200, {"ok": True})
+            if path.startswith("/api/registry/"):
+                from . import registry
+                methods = {"list": registry.listing, "save": registry.save, "remove": registry.remove,
+                           "observe": registry.observe}
+                return self._send(200, methods[path.removeprefix("/api/registry/")](**body))
             if path == "/api/resource":
                 return self._send(200, {"id": inventory.save(**body)})
             if path == "/api/resource/remove":

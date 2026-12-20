@@ -84,6 +84,14 @@ create table if not exists device_specs (device text primary key, spec text not 
 create table if not exists hardware_profiles (
   device text primary key, station text unique collate nocase, data text not null
 );
+create table if not exists device_registry (
+  id text primary key, revision integer not null, name text not null, kind text not null,
+  roles text not null, location text not null, features text not null, notes text not null,
+  access text not null, limits text not null
+);
+create table if not exists device_signals (
+  device text primary key, received real not null, source text not null, sample text not null
+);
 create table if not exists handoff_specs (request text primary key, spec text not null);
 create table if not exists pools (
   name text primary key, capacity integer not null, reserved integer not null

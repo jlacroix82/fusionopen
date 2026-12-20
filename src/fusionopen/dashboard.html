@@ -130,7 +130,20 @@
     </div>
   </div>
   <div id="network" class="page" hidden>
-    <div class="section-head"><div><h1>Network map</h1><p>Group computers, pools, storage and sidekicks by what they contribute.</p></div><button class="primary" data-add>+ Add resource</button></div>
+    <div class="section-head"><div><h1>Network map</h1><p>Map a physical device or organize projects, pools and services.</p></div><button data-add>+ Add resource</button></div>
+    <section id="registry">
+      <div class="between"><h2>Device registry</h2><button class="primary" id="device-add" disabled>+ Map device</button></div>
+      <div class="inline">
+        <input type="search" id="device-search" maxlength="100" placeholder="Search devices, rooms or capabilities" aria-label="Search devices">
+        <select id="device-role" aria-label="Filter by device role"></select>
+        <select id="device-kind" aria-label="Filter by device type"></select>
+      </div>
+      <div class="between"><small id="device-count" aria-live="polite">Loading devices…</small>
+        <div id="device-pages" hidden><button class="small" id="device-prev">Previous</button> <button class="small" id="device-next">Next</button></div>
+      </div>
+      <div id="device-list" class="gpu-grid"></div>
+      <small>Mapping grants no access. <a href="#pairing">Pair a worker</a> to approve a project and share hardware. Hardware stays saved until removed.</small>
+    </section>
     <section id="machines"><div class="between"><h2>Hardware &amp; tools</h2><input type="search" id="filter" placeholder="Filter by name, role or tool" aria-label="Filter resources"></div>
       <div id="hardware-list" class="gpu-grid"></div>
       <small>Tool detection checks PATH. Only approved capabilities can receive a handoff. Replay eligibility uses a separate benchmark.</small>
@@ -153,6 +166,8 @@
         <small>Use probe to test the connection, sync-check on a trusted test machine, or hermes for a brief review. Separate multiple offers with commas.</small>
         <label><input type="checkbox" id="pair-hardware"> Share a hardware snapshot when pairing</label>
         <small>Includes OS, CPU architecture, thread count, RAM, NVIDIA devices, drivers and selected tools on PATH. Preview with <code>fo hardware inspect</code>.</small>
+        <label><input type="checkbox" id="pair-vitals"> Share CPU and available battery readings</label>
+        <small>Requires FusionOpen 0.14 with the vitals extra. Opt in again with <code>fo runner --share-vitals</code> after a restart.</small>
         <details><summary>Model and capacity</summary>
           <label>Model for Hermes<input id="pair-model" placeholder="Locally configured model ID"></label>
           <label>Shared pool<select id="pair-pool"></select></label>
@@ -313,6 +328,43 @@
   <small>A draft needs approval before dispatch. Pooled devices require a matching pool and unit count.</small>
   <p class="bad" id="handoff-error" role="alert"></p>
   <div class="actions"><button class="primary">Save draft</button></div>
+</form></dialog>
+<dialog id="device-editor"><form id="device-form">
+  <div class="between"><h2 id="device-title">Map a device</h2><button type="button" data-close>Close</button></div>
+  <small id="device-identity"></small>
+  <div class="pair">
+    <label>Device name<input name="name" required maxlength="80" placeholder="Hallway tablet"></label>
+    <label>Device type<select name="kind" required></select></label>
+  </div>
+  <label>Where is it?<input name="location" maxlength="100" placeholder="Home / Hallway"></label>
+  <fieldset><legend>What can it contribute?</legend><div id="device-roles"></div></fieldset>
+  <label>Capability tags<input name="features" maxlength="670" placeholder="touchscreen, motion, local-voice"></label>
+  <small>Use lowercase tags separated by commas. Tags describe a device and cannot run commands.</small>
+  <label>What data or actions need approval?<input name="notes" maxlength="300" placeholder="Ask before sharing room audio"></label>
+  <small>Private planning notes and location stay off the agent registry. Leave out credentials. Notes cannot enforce rules.</small>
+  <fieldset id="device-access">
+    <legend>What may start on this device?</legend>
+    <select name="access" aria-label="Dispatch policy">
+      <option value="approved">Existing grants only</option>
+      <option value="probe">Approved connection probes only</option>
+      <option value="paused">Pause new work</option>
+    </select>
+    <small id="device-grants"></small>
+    <div class="hint">Applies to new handoffs and linked GPU runs. Clearing Compute blocks both. Running work can finish.</div>
+    <details id="device-limits"><summary>When is it available?</summary>
+      <small>Optional limits need readings from the last 90 seconds. The runner can share CPU and available battery data with <code>--share-vitals</code>. Network and temperature need an owner or compatible reporter.</small>
+      <label><input type="checkbox" name="power"> Only when plugged in</label>
+      <div class="pair">
+        <label>Network<select name="network"><option value="">Any</option><option value="wifi">Wi-Fi</option><option value="wired">Wired</option><option value="cellular">Cellular</option></select></label>
+        <label>Min battery (%)<input type="number" name="battery" min="0" max="100" placeholder="Any"></label>
+        <label>Max CPU (%)<input type="number" name="cpu" min="0" max="100" placeholder="Any"></label>
+        <label>Max temp (°C)<input type="number" name="temperature" min="-50" max="150" placeholder="Any"></label>
+      </div>
+    </details>
+  </fieldset>
+  <p class="hint" id="device-map-only">Map only. No project data, home controls or automatic actions. Approve a worker separately to share compute.</p>
+  <p id="device-error" role="alert" class="bad"></p>
+  <div class="between foot"><button type="button" id="device-remove">Remove</button><button class="primary">Save device</button></div>
 </form></dialog>
 <dialog id="editor"><form id="resource">
   <div class="between"><h2 id="resource-heading">Add resource</h2><button type="button" data-close>Close</button></div>

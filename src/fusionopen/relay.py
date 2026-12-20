@@ -27,6 +27,8 @@ def dispatch(op, token, body):
     keys = ROUTES.get(op)
     if op == "enroll" and isinstance(body, dict) and "spec" in body:
         keys = keys | {"spec"}
+    if op in ("poll", "launch") and isinstance(body, dict) and "vitals" in body:
+        keys = keys | {"vitals"}
     if keys is None or not isinstance(body, dict) or set(body) != keys:
         raise ValueError("invalid worker payload")
     if op == "enroll":

@@ -6,7 +6,7 @@ import re
 import shlex
 import time
 
-from . import config, hardware, ledger
+from . import config, hardware, ledger, registry
 
 LABEL = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,119}")
@@ -131,11 +131,18 @@ def room(db, need):
     return any(p["name"] == need["pool"] and p.get("batch_free", p["free"]) >= need["units"] for p in pools(db))
 
 
-def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb=0, share_hardware=False):
+def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb=0,
+            share_hardware=False, share_vitals=False):
     """Return one next question. No credentials, discovery, commands executed or approvals."""
+    if role in registry.ROLES:
+        return {"ask": "Open Network → Map device. What type of device is it and which roles fit?",
+                "types": registry.KINDS, "roles": registry.ROLES, "access": "map only",
+                "next": "Enter location and approval notes privately in the dashboard. "
+                        "For a worker, pair separately and set availability on its approved entry."}
     projects = list(config.load().projects)
     if not project:
-        return {"ask": "Which project should this device help with?", "projects": projects}
+        return {"ask": "Map a device or pair a worker for a project?",
+                "map_roles": registry.ROLES, "projects": projects}
     if project not in projects:
         raise ValueError("choose a registered project")
     roles = {"probe": "Test a connection", "check": "Test a matching local commit",
@@ -160,6 +167,11 @@ def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb
             return {"ask": "Check the device ID and capabilities in Inbox. Enter its code there within ten minutes. Keep the code out of chat."}
         if not row["last_seen"] or time.time()-row["last_seen"] >= 90:
             return {"ask": "Resume fo runner on the paired device with the same profile."}
+        with ledger.db() as db:
+            restriction = registry.block(db, device_id, role)
+        if restriction:
+            return {"ask": "Check this device's availability in Network → Device registry.",
+                    "state": "restricted", "reason": restriction}
         return {"ask": "What should I draft for review?" if row["verified"] else "Use Network → Test, then release the probe in Inbox.",
                 "state": "online", "verified": bool(row["verified"])}
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,119}", project):
@@ -177,7 +189,10 @@ def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb
         args.extend(["--model", model])
     if share_hardware:
         args.append("--share-hardware")
+    if share_vitals:
+        args.append("--share-vitals")
     return {"ask": "Run the command on the intended computer. Share only its device ID here.",
-            "role": roles[role], "command": shlex.join(args), "resume": f"fo runner --profile {profile}",
+            "role": roles[role], "command": shlex.join(args),
+            "resume": f"fo runner --profile {profile}" + (" --share-vitals" if share_vitals else ""),
             "caution": {"sync-check": "Only enroll trusted test hosts. The approved commit runs with local account privileges.",
                         "hermes": "The local Hermes provider can see the request and any shared note."}.get(role, "")}

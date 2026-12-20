@@ -14,6 +14,9 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Universal device registry in 0.14.** [Map phones, sensors, workstations and storage](REGISTRY.md)
+  by location, role and capability. Restrict paired workers and linked GPU stations by
+  power, battery, CPU, temperature or connection. Mapping grants no access.
 - **Continuous quality checks in 0.13.** [Analyze saved builds](QUALITY.md),
   inspect recurring failures and bring reviewed lessons into new Studio boards.
   Pin numeric limits to require fresh measurements before integration.
@@ -88,8 +91,8 @@ The executable has the dashboard built in. MCP support needs the pip install wit
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.13.0-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.13.0-py3-none-any.whl    # Windows
+pip install fusionopen-0.14.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.14.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,

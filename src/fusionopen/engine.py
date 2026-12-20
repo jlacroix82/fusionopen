@@ -56,11 +56,13 @@ class Outcome:
 
 # ---------- helpers ----------
 
-def _judge_tests(project: Project, workdir: Path, *, frame=None) -> tuple[bool | None, str]:
+def _judge_tests(project: Project, workdir: Path, *, frame=None, quality_env=None) -> tuple[bool | None, str]:
     """(passed, detail). passed is None when the project has no test command."""
     if not project.test:
         return None, "no test command configured"
     env = dict(os.environ, FUSIONOPEN_FRAME=str(frame)) if frame else None
+    if quality_env:
+        env = dict(env or os.environ, **quality_env)
     proc = subprocess.run(project.test, shell=True, cwd=workdir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600, env=env)
     tail = (proc.stdout + proc.stderr)[-3000:]
     return proc.returncode == 0, f"`{project.test}` exited {proc.returncode}\n{tail}"

@@ -425,7 +425,7 @@ def cmd_studio(a):
     elif a.action == "create":
         result = studio.create(a.project, a.goal, a.criteria, a.file, a.editor, a.reviewer,
                                scout=a.scout, budget=a.budget, parallel=a.parallel, minutes=a.minutes,
-                               memory=a.memory)
+                               memory=a.memory, quality_report=a.quality_report)
     elif a.action == "add":
         result = studio.add(a.board, a.task, a.file, after=a.after, contest=a.contest)
     elif a.action == "note":
@@ -486,6 +486,7 @@ def studio_commands(sub):
     p.add_argument("--reviewer", required=True)
     p.add_argument("--scout", help="optional read-only worker for autonomous discovery")
     p.add_argument("--memory", action="append", default=[], help="published project note ID to include")
+    p.add_argument("--quality-report", help="pin a reviewed report's limits and require test receipts")
     p.add_argument("--file", action="append", required=True)
     p.add_argument("--budget", type=int, default=8, help="maximum number of editor assignments")
     p.add_argument("--parallel", type=int, default=2)
@@ -692,6 +693,8 @@ def main(argv=None):
     hardware.commands(sub)
     studio_commands(sub)
     evidence_commands(sub)
+    from . import quality
+    quality.commands(sub)
     a = p.parse_args(argv)
     try:
         a.fn(a)

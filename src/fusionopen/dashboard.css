@@ -42,6 +42,25 @@ nav button.selected {background:var(--soft); color:var(--accent)}
 #ev-result .between {gap:6px; flex-wrap:wrap}
 #ev-result small {white-space:normal}
 #ev-reviews article {border-top:1px solid var(--line); margin-top:14px; padding-top:12px}
+#quality .between,#quality .actions {flex-wrap:wrap;gap:10px}
+#quality details,#board-learning {margin:14px 0}
+#quality summary,#board-learning summary {cursor:pointer;font-weight:550}
+#quality .qc-limit {display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;margin:10px 0}
+#quality .qc-finding {border-top:1px solid var(--line);padding:11px 0}
+#quality .qc-finding summary {display:flex;justify-content:space-between;gap:8px}
+#quality .qc-finding button {margin:5px 6px 0 0}
+#quality select {max-width:100%}
+#quality code {font-size:12px}
+.qc-trend {margin:18px 0;padding:14px;background:var(--bg);border-radius:10px}
+.qc-trend h3 {margin:0}
+#qc-chart {margin-top:12px;font-variant-numeric:tabular-nums}
+#qc-chart svg {display:block;max-height:155px;margin:10px 0}
+#board-lessons label {font-weight:400}
+#board-rules small {margin-top:8px}
+@media(max-width:640px) {
+  #quality .qc-limit {grid-template-columns:1fr 1fr}
+  #quality .actions button,#quality select {width:100%}
+}
 @media(max-width:680px) {
   #ev-pair {grid-template-columns:1fr 1fr}
   #ev-pair label:first-child, #ev-pair button {grid-column:1/-1}

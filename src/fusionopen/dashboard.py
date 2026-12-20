@@ -212,6 +212,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/studio/start":
                 studio.start(body["board"])
                 return self._send(200, studio.report(body["board"]))
+            if path.startswith("/api/quality/"):
+                from . import quality
+                methods = {"available": quality.available, "scan": quality.scan, "history": quality.history, "report": quality.report,
+                           "check": quality.check, "propose": quality.propose}
+                return self._send(200, methods[path.removeprefix("/api/quality/")](**body))
             if path == "/api/evidence/status":
                 return self._send(200, evidence.status(body["name"]) if body.get("name") else evidence.names())
             if path == "/api/evidence/compare":

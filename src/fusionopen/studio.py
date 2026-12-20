@@ -19,10 +19,12 @@ def _text(value, limit=2000):
 
 
 def _row(con, bid):
+    from . import studio_quality
     row = con.execute("select * from studios where id=?", (bid,)).fetchone()
     if not row:
         raise ValueError("unknown studio")
-    return dict(row) | {k: json.loads(row[k]) for k in ("files", "editors", "memory")}
+    return dict(row, gate=studio_quality.gate(con, bid)) | {
+        k: json.loads(row[k]) for k in ("files", "editors", "memory")}
 
 
 def _items(con, bid):
@@ -40,7 +42,7 @@ def _roster(b):
 
 
 def create(project, goal, criteria, files, editors, reviewer, *, scout=None, budget=8,
-           parallel=2, minutes=60, memory=()):
+           parallel=2, minutes=60, memory=(), quality_report=None):
     cfg = config.load()
     p = cfg.projects.get(project)
     if not p or p.isolation != "worktree" or not (p.test or "").strip():
@@ -76,6 +78,10 @@ def create(project, goal, criteria, files, editors, reviewer, *, scout=None, bud
             (bid, project, _text(goal), _text(criteria), json.dumps(files), json.dumps(editors),
              reviewer, scout, grant, base, base, time.time(), budget, width, width, minutes, json.dumps(notes)))
         event(con, bid, "created", f"Draft from {base}")
+        if quality_report is not None:
+            from . import studio_quality
+            studio_quality.pin(con, bid, quality_report)
+            event(con, bid, "quality.pinned", quality_report)
     return bid
 
 
@@ -223,10 +229,11 @@ def _report(bid, limit=50):
     with ledger.db() as con:
         con.execute("begin")
         b = _snapshot(con, bid, max(1, min(limit, 500)))
-        from . import continuity, swarm, visual
+        from . import continuity, studio_quality, swarm, visual
         b["swarm"] = swarm.report(con, bid)
         b["library"] = continuity.library(con, bid)
         b["visual"] = visual.report(con, bid)
+        b["quality"] = studio_quality.retrospective(con, b)
         return b
 
 

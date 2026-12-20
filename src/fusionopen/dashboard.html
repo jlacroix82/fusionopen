@@ -212,6 +212,11 @@
       <label>Goal<input required name="goal" maxlength="2000"></label>
       <label>Acceptance criteria<textarea required name="criteria" maxlength="2000" rows="2"></textarea></label>
       <label>Approved files<textarea required name="files" placeholder="One exact relative path per line" rows="3"></textarea></label>
+      <details id="board-learning"><summary>Lessons and quality checks</summary>
+        <div id="board-lessons"></div>
+        <label>Required measurements<select name="quality_report"><option value="">Use standard tests and review</option></select></label>
+        <div id="board-rules"></div>
+      </details>
       <h3>Editors</h3><div id="studio-editors"></div>
       <div class="pair"><label>Independent reviewer<select name="reviewer" required></select></label>
         <label>Task discovery<select name="scout"></select></label></div>
@@ -247,6 +252,18 @@
         <button class="primary">Check results</button>
       </form>
       <div id="ev-live" aria-live="polite"></div>
+    </section>
+    <section id="quality" hidden>
+      <div class="between"><h2>Quality history</h2><select id="qc-history" aria-label="Saved reports"></select></div>
+      <p>Check up to 64 indexed builds from local records. No game or model runs.</p>
+      <details id="qc-setup"><summary>Choose measurement limits</summary>
+        <p>Limits use the first verified build’s protocol. Leave them blank for a diagnostic report.</p>
+        <div id="qc-limits"></div>
+        <button id="qc-add" class="small">Add a limit</button>
+      </details>
+      <div class="actions"><button id="qc-scan" class="primary">Analyze builds</button>
+        <button id="qc-repeat" hidden>Reapply saved limits</button></div>
+      <div id="qc-result" aria-live="polite"></div>
     </section>
     <div id="ev-result" aria-live="polite"></div>
     <div id="ev-reviews"></div>

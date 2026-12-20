@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config, engine, ledger, policy, scope, studio, worktree
+from . import config, engine, ledger, policy, scope, studio, studio_quality, worktree
 
 DISCOVER = """Find the next small, independent, verifiable change toward the goal. Use remaining
 capacity for different work. Never repeat an item. Return only JSON {"step":"...","files":["..."]}
@@ -108,15 +108,25 @@ def _review(cfg, project, path, branch, job, b, item, context):
     diff = worktree._git(path, "diff", "--no-ext-diff", "--no-textconv", "--binary", job["base"], tip)
     if len(diff) > 60000 or "GIT binary patch" in diff:
         return Result("held", "Requires owner review of a large or binary diff", tip, branch)
-    passed, detail = engine._judge_tests(project, path)
+    passed, detail, receipt = studio_quality.measure(project, path, tip, job["id"], b["gate"])
     with ledger.db(write=True) as con:
         con.execute("""insert into checks(run_id,worker,revision,passed,detail,created)
                        values(?,?,?,?,?,?)""", (job["id"], "studio-tests", tip, int(bool(passed)), detail, time.time()))
         studio.event(con, b["id"], "tests", ("Passed " if passed else "Failed ") + tip,
                      item=item["id"], job=job["id"])
+        if receipt:
+            con.execute("""insert into checks(run_id,worker,revision,passed,detail,created)
+                           values(?,?,?,?,?,?)""", (job["id"], "studio-quality", tip,
+                                                  int(not receipt["failures"]), json.dumps(receipt), time.time()))
+            studio.event(con, b["id"], "quality.held" if receipt["failures"] else "quality.passed",
+                         tip, item=item["id"], job=job["id"])
     _guard(path, tip)
     if not passed:
         return Result("held", "Integration tests failed. Inspect check " + job["id"], tip, branch)
+    if receipt:
+        if receipt["failures"]:
+            return Result("held", "Quality check failed. Inspect check " + job["id"], tip, branch)
+        context["quality_receipt"] = receipt
     studio.validate(config.load(), b)
     if time.time() >= b["deadline"]:
         return Result("held", "Time limit reached before review", tip, branch)
@@ -132,6 +142,8 @@ def _attempt(cfg, project, job, b, s, item):
     if b["deadline"] <= time.time():
         return Result("held", "Time limit reached")
     context = _context(b, s["worker"], item)
+    if b["gate"]:
+        context["quality_limits"] = b["gate"]["rules"]
     if s["role"] == "edit":
         from . import swarm
         context["untrusted_advice"] = swarm.advice(b["id"], item["id"])

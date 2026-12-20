@@ -880,6 +880,11 @@ function evBaselines() {
 }
 async function loadEvidence() {
   const epoch=++evEpoch;
+  ++qcEpoch;
+  evStatus=null;
+  $("#quality").hidden=true;
+  $("#qc-limits").replaceChildren();
+  $("#qc-add").disabled=true;
   clearPhoto();
   $("#ev-reviews").replaceChildren();
   $("#ev-controls").hidden=true;
@@ -891,6 +896,7 @@ async function loadEvidence() {
     const select=$("#ev-name"), current=select.value;
     select.replaceChildren(...names.map(n=>new Option(n,n)));
     if (names.includes(current)) select.value=current;
+    qcLoad();
     const status=await api("evidence/status",{name:select.value});
     if (epoch!==evEpoch) return;
     evStatus=status;
@@ -931,6 +937,8 @@ async function evCompare() {
       {candidate:await api("evidence/verify",{name,build:candidate}),deltas:{},incomparable:[]};
     if (epoch!==evEpoch) return;
     const a=pair.baseline, b=pair.candidate;
+    qcMetrics=Object.keys(b.metrics);
+    $("#qc-add").disabled=!qcMetrics.length;
     const columns=[["Measurement",k=>{
       const m=Object.hasOwn(b.metrics,k)?b.metrics[k]:a.metrics[k];
       return "<strong>"+plainMetric(k)+"</strong><small>"+plainMetric(m.protocol)+" · "+m.samples+
@@ -986,6 +994,161 @@ async function evCompare() {
 }
 $("#ev-build").onchange=()=>{evBaselines();evCompare();};
 $("#ev-base").onchange=evCompare;
+let qcEpoch=0, qcReport=null, qcMetrics=[];
+function describeRules(rules) {
+  return Object.entries(rules).map(([key,r])=>{
+    const m=r.match;
+    return '<small>'+plainMetric(key)+(r.min!==undefined?" ≥ "+esc(r.min):" ≤ "+esc(r.max))+" "+esc(m.unit)+
+      " · "+plainMetric(m.protocol)+" · "+m.samples+" samples · "+plainMetric(m.aggregation)+"</small>";
+  }).join("");
+}
+function addLimit() {
+  const box=$("#qc-limits");
+  if(box.children.length>=8) return flash("Use up to eight limits.");
+  const line=document.createElement("div");
+  line.className="qc-limit";
+  line.innerHTML='<select aria-label="Metric">'+qcMetrics.map(k=>'<option value="'+esc(k)+'">'+plainMetric(k)+'</option>').join("")+
+    '</select><select aria-label="Bound"><option value="min">Minimum</option><option value="max">Maximum</option></select>'+
+    '<input type="number" step="any" required aria-label="Limit"><button>Remove</button>';
+  line.querySelector("button").onclick=()=>line.remove();
+  box.append(line);
+}
+function qcTrend(q,key) {
+  const box=$("#qc-chart"), rule=Object.hasOwn(q.rules,key)?q.rules[key]:null;
+  const metric=r=>r.metrics&&Object.hasOwn(r.metrics,key)?r.metrics[key]:null;
+  for(const r of q.builds) {
+    $("#qc-value-"+r.build).textContent=metric(r)?displayNumber(metric(r).value):"—";
+  }
+  const match=rule?.match||q.builds.map(metric).find(Boolean);
+  if(!match) {box.replaceChildren();return;}
+  const points=q.builds.map(r=>{
+    const m=metric(r);
+    return m && ["unit","samples","aggregation","protocol"].every(k=>m[k]===match[k])?
+      {n:r.build,v:m.value,failed:Object.hasOwn(r.failures,key)}:null;
+  });
+  const seen=points.filter(Boolean);
+  if(!seen.length) {box.textContent="No matching measurements in this report.";return;}
+  const target=rule?.min??rule?.max, values=seen.map(d=>d.v);
+  if(target!==undefined) values.push(target);
+  const lo=Math.min(...values), hi=Math.max(...values);
+  const y=v=>hi===lo?47:86-78*(v-lo)/(hi-lo);
+  const x=i=>points.length===1?320:6+628*i/(points.length-1);
+  const desc=d=>"#"+d.n+" · "+displayNumber(d.v)+" "+match.unit;
+  const caption=desc(seen[0])+(seen.length>1?" → "+desc(seen.at(-1)):"");
+  let line="",dots="";
+  points.forEach((d,i)=>{
+    if(!d) return;
+    line+=(points[i-1]?.n===d.n-1?"L":"M")+x(i)+" "+y(d.v)+" ";
+    dots+='<circle cx="'+x(i)+'" cy="'+y(d.v)+'" r="3.5" fill="var('+(d.failed?"--warn":"--accent")+')"><title>'+
+      esc(desc(d))+'</title></circle>';
+  });
+  box.innerHTML='<div class="between"><strong>'+esc(caption)+'</strong><small>'+seen.length+' matching · '+
+    (points.length-seen.length)+' omitted</small></div><svg viewBox="0 0 640 94" width="100%" role="img" aria-label="'+
+    esc(caption)+'">'+(rule?'<line x1="0" x2="640" y1="'+y(target)+'" y2="'+y(target)+'" stroke="var(--muted)" stroke-dasharray="5 4"/>':"")+
+    '<path d="'+line+'" stroke="var(--accent)" fill="none" stroke-width="2"/>'+dots+'</svg>'+
+    '<small>Range '+displayNumber(lo)+'–'+displayNumber(hi)+' '+esc(match.unit)+(rule?" · Dashed line at "+esc(target):"")+
+    ' · '+plainMetric(match.protocol)+' · '+match.samples+' samples · '+plainMetric(match.aggregation)+'</small>';
+}
+function qcRender(q) {
+  qcReport=q;
+  const box=$("#qc-result"), rules=Object.keys(q.rules).length;
+  $("#qc-repeat").hidden=!rules;
+  const stat=(k,v)=>'<div><small>'+esc(k)+'</small><strong>'+esc(v)+'</strong></div>';
+  const metrics=[...new Set([...Object.keys(q.rules),...q.builds.flatMap(r=>Object.keys(r.metrics||{}))])];
+  box.innerHTML='<div class="studio-stats">'+stat("Indexed",q.total)+stat("Cross-checked",q.checked)+
+    stat("Evidence gaps",q.total-q.checked)+stat("Outside limits",rules?q.held-q.total+q.checked:"—")+'</div>'+
+    '<small>Builds '+q.builds[0].build+'–'+q.builds.at(-1).build+(q.earlier?' · '+q.earlier+' earlier entries outside this report':'')+
+    ' · Saved '+esc(new Date(q.created*1000).toLocaleString())+'</small>'+
+    '<p>These checks cover recorded measurements. Judge appearance from matched gameplay.</p>'+describeRules(q.rules)+
+    (metrics.length?'<div class="qc-trend"><div class="between"><h3>Build trend</h3><select id="qc-metric" aria-label="Trend measurement"></select></div><div id="qc-chart"></div></div>':"")+
+    '<h3>Findings</h3>'+(q.findings.map(f=>'<details class="qc-finding"><summary><span>'+plainMetric(f.key)+
+      '</span>'+badge(f.count+" affected",f.category==="Limit"?"warn":"")+'</summary><p>'+esc(f.action)+'</p>'+
+      f.builds.map(n=>'<button class="small" data-build="'+n+'">#'+n+'</button>').join("")+'</details>').join("")||
+      "<p>No flags in this window.</p>")+
+    '<details><summary>Build record</summary>'+table([...q.builds].reverse(),[
+      ["Build",r=>"#"+r.build],["Result",r=>badge(r.state.replaceAll("_"," "),r.state==="held"?"warn":"")],
+      ["Selected value",r=>'<span id="qc-value-'+r.build+'">—</span>'],
+      ["Claims",r=>r.claims?r.claims.matched+"/"+r.claims.total:"—"],
+      ["Evidence",r=>r.sha256?'<code>'+esc(r.sha256.slice(0,12))+'</code>':"Unavailable"],
+      ["Findings",r=>[...r.flags.map(plainMetric),...Object.entries(r.failures||{}).map(([k,v])=>plainMetric(k)+" "+esc(v))].join(" · ")||"—"]
+    ])+'<small>Report ID</small><code>'+esc(q.id)+'</code></details>'+
+    (rules?'<div class="actions"><button id="qc-check">Recheck selected candidate</button><span id="qc-verdict"></span></div>':"")+
+    (q.findings.length?'<details><summary>Propose a lesson</summary><p>Send a cited finding to the project inbox. Publication needs a separate review.</p>'+
+      '<div class="pair"><label>Finding<select id="qc-key">'+q.findings.map(f=>'<option value="'+esc(f.key)+'">'+plainMetric(f.key)+'</option>').join("")+
+      '</select></label><label>Project<select id="qc-project"><option value="">Choose project</option>'+
+      (data?.projects||[]).map(p=>'<option>'+esc(p.name)+'</option>').join("")+'</select></label></div>'+
+      '<button id="qc-note">Propose for review</button></details>':"");
+  if(metrics.length) {
+    const select=$("#qc-metric");
+    select.replaceChildren(...metrics.map(m=>new Option(m.replaceAll("_"," "),m)));
+    select.onchange=()=>qcTrend(q,select.value);
+    select.onchange();
+  }
+  for(const button of box.querySelectorAll("[data-build]")) button.onclick=()=>{
+    const n=Number(button.dataset.build),row=q.builds.find(r=>r.build===n);
+    if(!evStatus?.builds.includes(n)) return flash("No indexed report for this build in the current experiment.");
+    $("#ev-build").value=n;
+    evBaselines();
+    $("#ev-base").value=String(row.baseline||0);
+    evCompare();
+    $("#ev-result").scrollIntoView({block:"start"});
+  };
+  if(rules) $("#qc-check").onclick=async()=>{
+    const build=Number($("#ev-build").value), verdict=$("#qc-verdict");
+    verdict.textContent="Checking…";
+    try {
+      const r=await api("quality/check",{name:q.experiment,rid:q.id,build});
+      verdict.textContent="Build "+build+" · "+(r.state==="held"?Object.entries(r.failures).map(([k,v])=>k+" "+v).join(", "):"Within limits");
+    } catch(e) {verdict.textContent=e.message;}
+  };
+  if(q.findings.length) $("#qc-note").onclick=async e=>{
+    const project=$("#qc-project").value;
+    if(!project) return flash("Select a project.");
+    const btn=e.currentTarget;
+    btn.disabled=true;
+    try {
+      await api("quality/propose",{name:q.experiment,rid:q.id,key:$("#qc-key").value,project});
+      flash("Lesson proposed. Review it in Inbox.");
+      await refresh();
+    } catch(err) {flash(err.message);}
+    finally {btn.disabled=false;}
+  };
+}
+async function qcLoad(request={}) {
+  const epoch=++qcEpoch, name=$("#ev-name").value, history=$("#qc-history");
+  qcReport=null;
+  $("#quality").hidden=false;
+  $("#qc-repeat").hidden=true;
+  $("#qc-scan").disabled=history.disabled=true;
+  $("#qc-result").textContent=request.scan?"Cross-checking saved builds…":"Loading reports…";
+  try {
+    const saved=request.scan?await api("quality/scan",{name,...request.scan}):null;
+    const rows=await api("quality/history",{name});
+    if(epoch!==qcEpoch) return;
+    history.replaceChildren(...rows.map(r=>new Option("#"+r.first+"–"+r.last+" · "+new Date(r.created*1000).toLocaleString()+" · "+r.id.slice(3,9),r.id)));
+    history.hidden=!rows.length;
+    if(!rows.length) {$("#qc-result").textContent="No saved reports yet.";return;}
+    const rid=saved?.id||request.rid||rows[0].id;
+    if(!rows.some(r=>r.id===rid)) history.add(new Option("Saved report · "+rid.slice(3,9),rid));
+    history.value=rid;
+    const q=saved||await api("quality/report",{name,rid});
+    if(epoch===qcEpoch) qcRender(q);
+  } catch(e) {if(epoch===qcEpoch) $("#qc-result").textContent=e.message;}
+  finally {if(epoch===qcEpoch) $("#qc-scan").disabled=history.disabled=false;}
+}
+$("#qc-history").onchange=e=>qcLoad({rid:e.target.value});
+$("#qc-add").onclick=addLimit;
+$("#qc-repeat").onclick=()=>qcReport && qcLoad({scan:{reuse:qcReport.id}});
+$("#qc-scan").onclick=()=>{
+  const limits={};
+  for(const line of all(".qc-limit")) {
+    const [name,op,value]=line.children;
+    if(!value.reportValidity()) return;
+    if(Object.hasOwn(limits,name.value)) return flash("Choose a different metric for each limit.");
+    limits[name.value]={[op.value]:value.valueAsNumber};
+  }
+  qcLoad({scan:{limits}});
+};
 $("#ev-name").onchange=$("#ev-refresh").onclick=loadEvidence;
 $("#ev-pair").onsubmit=e=>{e.preventDefault();evCompare();};
 
@@ -1006,12 +1169,40 @@ function boardRoutes() {
   options(fields.reviewer,read.map(describe),"Choose a reviewer");
   options(fields.scout,read.filter(w=>w.name!==fields.reviewer.value).map(describe),"Manual backlog");
 }
-$("#new-board").onclick=()=>{
+let boardGates=[], lessonEpoch=0;
+fields.project.addEventListener("change",async()=>{
+  const request=++lessonEpoch, project=fields.project.value;
+  const box=$("#board-lessons");
+  box.replaceChildren();
+  fields.quality_report.value="";
+  $("#board-rules").replaceChildren();
+  if(!project) return;
+  try {
+    const {notes}=await api("team/brief",{project,limit:40});
+    if(request===lessonEpoch) box.innerHTML=notes.length?"<p>Select up to eight published lessons for this board’s workers.</p>"+
+      choices("memory",notes.map(n=>[n.id,n.summary])):"<small>No published project lessons.</small>";
+  } catch(e) {flash(e.message);}
+});
+fields.quality_report.addEventListener("change",()=>{
+  const gate=boardGates.find(q=>q.id===fields.quality_report.value);
+  $("#board-rules").innerHTML=gate?describeRules(gate.rules)+
+    '<small>Workers will receive these limits. The project test must write a fresh quality receipt for each revision or integration will stop.</small>':"";
+});
+$("#new-board").onclick=async()=>{
   if(!data) return;
   boardForm.reset();
+  ++lessonEpoch;
+  $("#board-learning").open=false;
+  $("#board-lessons").replaceChildren();
+  $("#board-rules").replaceChildren();
+  fields.quality_report.value="";
   options(fields.project,data.projects.filter(p=>p.isolation==="worktree" && p.test).map(p=>[p.name,p.name]),"Choose a project");
   boardRoutes();
   $("#board-setup").showModal();
+  try {
+    boardGates=await api("quality/available",{});
+    options(fields.quality_report,boardGates.map(q=>[q.id,q.experiment+" · "+q.id.slice(3,15)]),"Use standard tests and review");
+  } catch(e) {flash(e.message);}
 };
 boardForm.onchange=boardRoutes;
 boardForm.onsubmit=async e=>{
@@ -1021,6 +1212,7 @@ boardForm.onsubmit=async e=>{
     project:d.get("project"), goal:d.get("goal"), criteria:d.get("criteria"),
     files:d.get("files").split(/\r?\n/).filter(Boolean), editors:d.getAll("editor"),
     reviewer:d.get("reviewer"), scout:d.get("scout")||null,
+    memory:d.getAll("memory"),quality_report:d.get("quality_report")||null,
     budget:Number(d.get("budget")), parallel:Number(d.get("parallel")), minutes:Number(d.get("minutes"))
   });
   if(result){
@@ -1042,6 +1234,16 @@ function boardItem(b) {
   render("#item-files",choices("file",b.files.map(p=>[p,p])));
   render("#item-after",b.items.length?"<h3>Wait for</h3>"+choices("after",b.items.map(i=>[i.id,i.task])):"");
   $("#item-setup").showModal();
+}
+function qualityPanel(b) {
+  const q=b.quality;
+  if(!b.gate && !q.findings.length) return "";
+  return '<section><h2>Studio quality</h2>'+
+    (b.gate?'<small>Pinned report · '+esc(b.gate.report)+'</small>'+describeRules(b.gate.rules):"")+
+    q.findings.map(f=>'<p><strong>'+plainMetric(f.key)+' · '+f.count+'</strong> '+esc(f.action)+
+      '<small>'+f.examples.map(esc).join(", ")+'</small></p>').join("")+
+    q.receipts.map(r=>'<div class="line">'+badge(Object.keys(r.failures).length?"held":"Within limits")+
+      button("run",r.job,"Inspect "+r.revision.slice(0,10),"link")+'</div>').join("")+'</section>';
 }
 function proposalView(b,stat) {
   const s=b.swarm;
@@ -1488,7 +1690,7 @@ function studioView(b) {
     '<div><strong>'+esc(e.kind)+(e.target?" → "+esc(e.target):"")+'</strong>'+
     (e.item?" · № "+(b.items.findIndex(i=>i.id===e.item)+1):"")+
     '<small>'+esc(e.detail)+'</small></div></article>').join("")+'</section>';
-  render("#board-view",head+gpuPanel(b)+qaPanel(b)+proposalView(b,stat)+'<div class="columns"><div>'+items+'</div><div>'+libraryView(b)+people+events+'</div></div>');
+  render("#board-view",head+qualityPanel(b)+gpuPanel(b)+qaPanel(b)+proposalView(b,stat)+'<div class="columns"><div>'+items+'</div><div>'+libraryView(b)+people+events+'</div></div>');
 }
 async function loadBoard() {
   if(!data || $("#studio").hidden) return;

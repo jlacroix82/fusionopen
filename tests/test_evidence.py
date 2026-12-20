@@ -134,6 +134,9 @@ def test_director_scores_claims_without_assigning_edits(lab, bundle, repo, capsy
     assert "private log line" not in prompts[0]
     assert briefing.report()["directors"][0]["graded"] == 2
     assert evidence.status("lab")["evaluations"][0]["matched"] == 1
+    from fusionopen import quality
+    row = quality.scan("lab")["builds"][1]
+    assert row["claims"] == {"matched": 1, "total": 2} and "claim_gap" in row["flags"]
     assert not coordinator.claim() and (repo / "app.txt").read_text() == "hello\n"
 
 

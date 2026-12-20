@@ -205,20 +205,20 @@ def manage(name, action, run_id=None):
         studio.event(con, d["board"], "gpu." + action, name)
 
 
+def run_state(row):
+    if row["state"] == "queued" and row["created"] + QUEUE_TTL <= time.time():
+        return "expired"
+    if row["state"] == "running" and not _fresh(row["started"], RUN_TTL):
+        return "uncertain"
+    return row["state"]
+
+
 def history(board, limit=12):
     with ledger.db() as con:
         studio._row(con, board)
         rows = con.execute("select * from gpu_runs where board=? order by created desc, rowid desc limit ?",
                            (board, max(1, min(100, limit))))
-        result = []
-        for row in rows:
-            state = row["state"]
-            if state == "queued" and row["created"] + QUEUE_TTL <= time.time():
-                state = "expired"
-            if state == "running" and not _fresh(row["started"], RUN_TTL):
-                state = "uncertain"
-            result.append(dict(row, state=state))
-        return result
+        return [dict(row, state=run_state(row)) for row in rows]
 
 
 def _identity(log):

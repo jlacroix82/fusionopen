@@ -134,12 +134,32 @@ def _pulse(profile, reference, stop):
             continue
 
 
-def once(profile):
-    assignment = relay.call(profile, "poll")
+def _vitals():
+    try:
+        import psutil
+    except ImportError:
+        raise ValueError("--share-vitals requires the fusionopen[vitals] extra") from None
+    sample = {"cpu": round(psutil.cpu_percent(interval=0.1))}
+    try:
+        battery = psutil.sensors_battery()
+    except (AttributeError, NotImplementedError, OSError):
+        battery = None
+    if battery and 0 <= battery.percent <= 100:
+        sample["battery"] = round(battery.percent)
+        if battery.power_plugged is not None:
+            sample["power"] = "plugged" if battery.power_plugged else "battery"
+    return sample
+
+
+def once(profile, *, share_vitals=False):
+    def status():
+        return {"vitals": _vitals()} if share_vitals else {}
+
+    assignment = relay.call(profile, "poll", **status())
     if assignment["state"] != "reserved":
         return assignment["state"]
     ref = {k: assignment[k] for k in ("turn", "lease")}
-    state = relay.call(profile, "launch", **ref)["state"]
+    state = relay.call(profile, "launch", **ref, **status())["state"]
     if state != "running":
         return state
     stop = threading.Event()
@@ -168,7 +188,7 @@ def run(args):
     last = None
     while True:
         try:
-            state = once(profile)
+            state = once(profile, share_vitals=getattr(args, "share_vitals", False))
         except PermissionError:
             raise
         except (OSError, http.client.HTTPException) as exc:
@@ -278,6 +298,8 @@ def commands(sub: argparse._SubParsersAction):
     r.set_defaults(fn=run)
     for parser in (s, r):
         parser.add_argument("--profile", default="default")
+        parser.add_argument("--share-vitals", action="store_true",
+                            help="report CPU and available battery readings on polls and launches")
     s = sub.add_parser("team", help="manage devices, handoffs and project memory locally")
     s.set_defaults(fn=owner, id=None, answer="", note=None)
     actions = s.add_subparsers(dest="action", required=True)

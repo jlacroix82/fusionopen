@@ -12,7 +12,7 @@ import secrets
 import time
 import uuid
 
-from . import artifacts, config, coordinator, fleet, hardware, ledger, worktree
+from . import artifacts, config, coordinator, fleet, hardware, ledger, registry, worktree
 
 PAIR_SECONDS = 600
 LEASE_SECONDS = 90
@@ -201,6 +201,7 @@ def revoke(did):
         d = _device(db, did)
         db.execute("update devices set state='revoked',code_hash=null where id=?", (did,))
         db.execute("delete from hardware_profiles where device=?", (did,))
+        registry.forget(db, did)
         _expire(db, did)
         _event(db, d["project"], did, "device.revoked")
 
@@ -371,6 +372,7 @@ def _reserve(db, device):
     for r in rows:
         spec = fleet.get(db, r["id"])
         if (not fleet.compatible(device, spec, r["capability"]) or _blocked(db, r)
+                or registry.block(db, did, r["capability"])
                 or not fleet.room(db, spec)):
             continue
         count = db.execute("select count(*) from remote_turns where request=? and launched is not null",
@@ -433,6 +435,8 @@ def exchange(token, op, *, turn=None, lease=None, report=None, **payload):
         d = _auth(db, token)
         if not d:
             return {"state": "pending"}
+        if op in ("poll", "launch") and "vitals" in payload:
+            registry.record(db, d["id"], payload["vitals"], "runner")
         _expire(db)
         if op == "poll":
             return _reserve(db, d)
@@ -460,7 +464,8 @@ def exchange(token, op, *, turn=None, lease=None, report=None, **payload):
             return artifacts.upload(db, r, spec, turn, **payload)
         now = time.time()
         if op == "launch" and t["state"] == "reserved":
-            if _blocked(db, r) or not fleet.compatible(d, fleet.get(db, r["id"]), r["capability"]):
+            if (_blocked(db, r) or registry.block(db, d["id"], r["capability"])
+                    or not fleet.compatible(d, fleet.get(db, r["id"]), r["capability"])):
                 db.execute("update remote_turns set state='expired',finished=? where id=?", (now, turn))
                 _transition(db, r, "queued", turn=None)
                 return {"state": "paused"}
@@ -493,7 +498,7 @@ def hardware_plan(project, capability, **requirements):
             last = db.execute("""select max(h.updated) from handoffs h join remote_turns t on h.turn=t.id
                                  where t.device=? and h.capability=? and h.state='complete' and t.state='done'""",
                               (did, capability)).fetchone()[0]
-            reason = fleet.exclusion(d, need, capability) or (
+            reason = fleet.exclusion(d, need, capability) or registry.block(db, did, capability) or (
                 "dispatch paused" if paused else "offline" if not online else "busy" if busy else
                 "pool full" if not room else "eligible")
             rows.append(dict(id=did, name=d["name"], spec=d["spec"], capabilities=d["capabilities"],
@@ -533,10 +538,12 @@ def snapshot():
                 matches = [d for d in devices if d["project"] == task["project"] and d["state"] == "approved"
                            and (task["resume_device"] or task["target"] or d["id"]) == d["id"]
                            and fleet.compatible(d, req, task["capability"])]
+                available = [d for d in matches if not registry.block(db, d["id"], task["capability"])]
                 task["waiting_for"] = ("dispatch resumed" if _blocked(db, task) else
                                        "pool capacity" if not fleet.room(db, req) else
                                        "matching device" if not matches else
-                                       "free online worker" if not any(d["online"] and not d["active"] for d in matches)
+                                       "device policy or fresh status" if not available else
+                                       "free online worker" if not any(d["online"] and not d["active"] for d in available)
                                        else "worker poll")
         return {"devices": devices, "requests": tasks, "recent": recent, "proposals": notes, "pools": fleet.pools(db),
                 "paused": coordinator._paused(db),

@@ -56,6 +56,7 @@ function page(id) {
   if (id==="briefing") showBrief();
   all(".page").forEach(x => x.hidden = x.id !== id);
   if (id==="studio") loadBoard();
+  if (id==="network") loadRegistry();
   all("[data-page]").forEach(x => x.classList.toggle("selected", x.dataset.page === id));
   window.scrollTo(0, 0);
 }
@@ -274,6 +275,137 @@ function machineCards() {
   render("#hardware-list",cards||"<p>"+(query?"No matching devices.":"Pair a device to compare its hardware and tools.")+"</p>");
 }
 $("#filter").oninput = () => {render("#fullmap",map(true));machineCards();};
+const deviceForm=$("#device-form"), df=deviceForm.elements;
+const deviceKinds={sbc:"Single-board computer",accelerator:"AI accelerator",storage:"Storage / NAS",
+                   phone:"Phone",tablet:"Tablet",appliance:"Smart appliance"};
+const catalogLabel=key=>deviceKinds[key]||key.charAt(0).toUpperCase()+key.slice(1);
+const deviceRoleHints={compute:"Run work",sense:"Read sensors",act:"Control equipment",store:"Hold data",interface:"Interact with people"};
+let devicePage, deviceOffset=0, deviceRequest=0, deviceTimer, editingDevice;
+function reading(values, rule=false) {
+  const tags=[];
+  if(values.power) tags.push(values.power==="plugged"?"Plugged in":"On battery");
+  if(values.battery!=null) tags.push("Battery "+(rule?"≥ ":"")+values.battery+"%");
+  if(values.cpu!=null) tags.push("CPU "+(rule?"≤ ":"")+values.cpu+"%");
+  if(values.temperature!=null) tags.push((rule?"≤ ":"")+values.temperature+"°C");
+  if(values.network) tags.push(values.network==="wifi"?"Wi-Fi":catalogLabel(values.network));
+  return tags.join(" · ");
+}
+function deviceCard(d) {
+  const s=d.signal, rule=reading(d.limits,true);
+  const access=d.access==="probe"?"Probe only":"Existing grants";
+  const status=d.paired?(d.online?"Online":"Offline"):"Map only";
+  const details=[catalogLabel(d.kind),d.location,d.project,d.station?"GPU · "+d.station:""].filter(Boolean);
+  const tags=d.roles.map(r=>badge(catalogLabel(r),"live")).join("");
+  const sample=s?'<small>'+esc([s.fresh?"Latest":"Stale",s.source,new Date(s.received*1000).toLocaleTimeString(),
+    reading(s.sample)||"No readings"].join(" · "))+'</small>':"";
+  return '<article><div class="device-top"><div class="between"><strong>'+esc(d.name)+'</strong>'+
+    badge(status,d.online?"ok":"")+'</div><small>'+esc(details.join(" · "))+'</small></div>'+
+    '<div class="line">'+tags+'</div>'+
+    (d.features.length?'<small>'+esc(d.features.join(" · "))+'</small>':"")+
+    (d.paired?'<small>Approved · '+esc(d.capabilities.join(", "))+(d.hardware_shared?" · Hardware saved":"")+'</small>':"")+
+    (rule?'<small>Limits · '+esc(rule)+'</small>':"")+sample+
+    '<div class="between device-bottom"><small class="'+(d.paired&&d.restriction?"warn":"")+'">'+
+    esc(d.paired?(d.restriction||access):"No access")+'</small><button class="small" data-device="'+esc(d.id)+'">Edit device</button></div></article>';
+}
+async function loadRegistry() {
+  const request=++deviceRequest;
+  try {
+    const page=await api("registry/list",{offset:deviceOffset,query:$("#device-search").value,
+      kind:$("#device-kind").value,role:$("#device-role").value});
+    if(request!==deviceRequest) return;
+    if(page.offset && !page.devices.length) {deviceOffset=0; return loadRegistry();}
+    devicePage=page;
+    const choices=keys=>keys.map(key=>[key,catalogLabel(key)]);
+    options($("#device-kind"),choices(page.kinds),"All types");
+    options($("#device-role"),choices(page.roles),"All roles");
+    $("#device-add").disabled=false;
+    $("#device-count").textContent=page.total?(page.offset+1)+"–"+(page.offset+page.devices.length)+" of "+page.total+
+      (page.total===1?" device":" devices"):"No devices found";
+    $("#device-pages").hidden=!page.offset && page.next==null;
+    $("#device-next").disabled=page.next==null;
+    $("#device-prev").disabled=!page.offset;
+    render("#device-list",page.devices.map(deviceCard).join("")||
+      "<p>Map a phone, computer or sensor, or adjust the filters.</p>");
+  } catch(error) {
+    if(request===deviceRequest) {
+      $("#device-count").textContent=error.message;
+      render("#device-list","");
+      $("#device-pages").hidden=true;
+    }
+  }
+}
+function filterDevices() {
+  ++deviceRequest;
+  clearTimeout(deviceTimer);
+  deviceOffset=0;
+  deviceTimer=setTimeout(loadRegistry,180);
+}
+$("#device-search").oninput=$("#device-kind").onchange=$("#device-role").onchange=filterDevices;
+$("#device-prev").onclick=()=>{deviceOffset=Math.max(0,devicePage.offset-12);loadRegistry();};
+$("#device-next").onclick=()=>{deviceOffset=devicePage.next;loadRegistry();};
+function editDevice(d) {
+  editingDevice=d;
+  deviceForm.reset();
+  $("#device-title").textContent=d?"Edit device":"Map a device";
+  $("#device-identity").textContent=d?.id||"Add a physical device to your local map.";
+  $("#device-error").textContent="";
+  $("#device-remove").hidden=!d || d.paired;
+  $("#device-map-only").hidden=!!d?.paired;
+  $("#device-access").hidden=$("#device-access").disabled=!d?.paired;
+  $("#device-grants").textContent=d?.paired?[d.project,...d.capabilities,d.station].filter(Boolean).join(" · "):"";
+  df.name.readOnly=!!d?.paired;
+  for(const key of ["name","location","notes"]) df[key].value=d?.[key]||"";
+  df.features.value=d?.features.join(", ")||"";
+  options(df.kind,devicePage.kinds.map(k=>[k,catalogLabel(k)]),"Choose a type");
+  df.kind.value=d?.kind||"";
+  $("#device-roles").innerHTML=devicePage.roles.map(r=>'<label title="'+esc(deviceRoleHints[r])+'"><input type="checkbox" name="roles" value="'+
+    esc(r)+'" '+(d?.roles.includes(r)?"checked":"")+'> '+esc(catalogLabel(r))+'</label>').join("");
+  df.access.value=d?.paired?d.access:"approved";
+  df.power.checked=!!d?.limits.power;
+  for(const key of ["battery","temperature","cpu","network"]) df[key].value=d?.limits[key]??"";
+  $("#device-limits").open=!!d && Object.keys(d.limits).length>0;
+  $("#device-editor").showModal();
+}
+$("#device-add").onclick=()=>editDevice(null);
+$("#device-list").onclick=e=>{
+  const d=devicePage.devices.find(d=>d.id===e.target.dataset.device);
+  if(d) editDevice(d);
+};
+async function changeRegistry(op, body) {
+  const submit=deviceForm.querySelector(".primary");
+  if(submit.disabled) return;
+  submit.disabled=true;
+  try {
+    await api("registry/"+op,body);
+    $("#device-editor").close();
+    if(!body.id) {
+      $("#device-role").value=$("#device-kind").value="";
+      $("#device-search").value=body.name;
+      deviceOffset=0;
+    }
+    await loadRegistry();
+    flash(op==="save"?"Device saved":"Device removed");
+    await refresh();
+  } catch(error) { $("#device-error").textContent=error.message; }
+  finally { submit.disabled=false; }
+}
+deviceForm.onsubmit=e=>{
+  e.preventDefault();
+  const d=editingDevice, form=new FormData(deviceForm), limits={};
+  if(d?.paired) {
+    if(df.power.checked) limits.power="plugged";
+    if(df.network.value) limits.network=df.network.value;
+    for(const key of ["battery","cpu","temperature"]) if(df[key].value!=="") limits[key]=Number(df[key].value);
+  }
+  changeRegistry("save",{id:d?.id,revision:d?.revision||0,name:df.name.value,kind:df.kind.value,
+    location:df.location.value,notes:df.notes.value,roles:form.getAll("roles"),limits,
+    features:df.features.value.split(",").map(t=>t.trim()).filter(Boolean),access:d?.paired?df.access.value:"mapped"});
+};
+$("#device-remove").onclick=()=>{
+  if(confirm("Remove this map entry and its latest reading?"))
+    changeRegistry("remove",{id:editingDevice.id,revision:editingDevice.revision});
+};
+
 const form = $("#resource"), rf = form.elements;
 $("#roles").innerHTML = Object.entries(roles).map(([k,v])=>'<label><input name="roles" type="checkbox" value="'+k+'"> '+v+'</label>').join("");
 function editor(r) {
@@ -462,6 +594,7 @@ async function refresh() {
     goals(); tables(); teamView();
     loadBoard();
     render("#map",map(false)); render("#fullmap",map(true)); machineCards();
+    if (!$("#network").hidden) loadRegistry();
   } catch (error) {
     $("#service").textContent = "Disconnected";
     $("#service").className = "pill bad";
@@ -495,11 +628,11 @@ function pairPrompt() {
   if (![gpus,ram].every(n=>Number.isInteger(n)&&n>=0&&n<=65536)) help="Check the GPU and memory values.";
   $("#pair-command").textContent = help || 'fo join --url '+endpoint.url+' --pin '+endpoint.pin+' --project "'+project+'" --offer '+tags.join(",")+
     (model?" --model "+model:"")+(pool?" --pool "+pool:"")+(gpus?" --gpus "+gpus:"")+(ram?" --ram-gb "+ram:"")+
-    ($("#pair-hardware").checked?" --share-hardware":"");
+    ($("#pair-hardware").checked?" --share-hardware":"")+($("#pair-vitals").checked?" --share-vitals":"");
   $("#copy-pair").disabled = !!help;
 }
 $("#pair-project").onchange = $("#pair-offer").oninput = pairPrompt;
-$("#pair-hardware").onchange=pairPrompt;
+$("#pair-hardware").onchange=$("#pair-vitals").onchange=pairPrompt;
 for (const s of ["#pair-model","#pair-ram","#pair-gpus","#pair-pool"]) $(s).oninput=pairPrompt;
 $("#copy-pair").onclick = async () => {
   try { await navigator.clipboard.writeText($("#pair-command").textContent); flash("Pairing command copied"); }

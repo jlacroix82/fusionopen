@@ -94,6 +94,22 @@ dialog {margin:auto; width:min(570px,94vw); max-height:90vh}
 #hardware-list {margin:12px 0}
 #hardware-list article>.between {margin-bottom:10px}
 #hardware-list article>small {margin-top:10px}
+#registry .between {flex-wrap:wrap}
+#registry #device-search {flex-grow:3}
+#device-list {margin:15px 0}
+#device-list article {display:flex; flex-direction:column; gap:9px}
+#device-list .device-top {flex:1}
+#device-list strong {font-size:16px}
+#device-list .device-bottom {border-top:1px solid var(--line); padding-top:10px}
+#device-list .device-bottom small {margin:0; flex:1 1 130px}
+#device-list .pill {background-color:var(--card)}
+#device-list .line {gap:5px}
+#device-roles {display:flex; flex-wrap:wrap; gap:6px}
+#device-roles label {font-size:13px; background:var(--bg); padding:6px 9px; border-radius:8px; margin:0}
+#device-roles label:has(:checked) {background:var(--soft); color:var(--accent)}
+#device-form legend {font-weight:600; margin-bottom:8px}
+#device-form fieldset {margin-top:18px}
+#device-form select {width:100%}
 .machine-row {display:grid; grid-template-columns:74px 1fr; gap:8px; padding:5px 0; border-top:1px solid var(--line)}
 .machine-row small {margin:1px 0}
 #hardware-fit .between {border-bottom:1px solid var(--line); padding:7px 0}

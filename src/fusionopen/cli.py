@@ -691,6 +691,8 @@ def main(argv=None):
     gpu_agent.commands(sub)
     from . import hardware
     hardware.commands(sub)
+    from . import registry
+    registry.commands(sub)
     studio_commands(sub)
     evidence_commands(sub)
     from . import quality

@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 
-from . import coordinator, hardware, ledger, studio, visual
+from . import coordinator, hardware, ledger, registry, studio, visual
 
 HEARTBEAT = 45
 QUEUE_TTL = 90
@@ -75,6 +75,9 @@ def _status(con, d, b):
         return "revision changed"
     if coordinator._paused(con) or b["state"] in ("paused", "expired"):
         return "paused"
+    restriction = registry.station_block(con, d["name"])
+    if restriction:
+        return restriction
     if not d["session"] or not _fresh(d["seen"], HEARTBEAT):
         return "offline"
     if not d["benchmark"] or not _fresh(d["measured"], MEASUREMENT_TTL):
@@ -281,7 +284,8 @@ def claim(name, session):
         run = _active(con, name)
         if not run or run["state"] != "queued":
             return None
-        if not _allowed(con, d) or (run["kind"] == "capture" and not _fresh(d["measured"], MEASUREMENT_TTL)):
+        if (not _allowed(con, d) or registry.station_block(con, d["name"])
+                or (run["kind"] == "capture" and not _fresh(d["measured"], MEASUREMENT_TTL))):
             _end(con, run, "cancelled", "grant, pause, benchmark or revision changed")
             return None
         con.execute("update gpu_runs set state='running',started=? where id=?", (time.time(), run["id"]))

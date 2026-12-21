@@ -10,21 +10,22 @@ POLICIES = ("local-only", "local-preferred", "performance", "economy")
 MIN_SAMPLES = 5
 
 
-def workload(lane="batch", requests=1, input_tokens=1024, output_tokens=256, deadline=120, model=""):
+def workload(lane="batch", requests=1, input_tokens=1024, output_tokens=256, deadline=120, model="", prefix_tokens=0):
     if lane not in ("interactive", "batch"):
         raise ValueError("choose interactive or batch")
     for n, maximum in ((requests, 4096), (input_tokens, 10**7), (output_tokens, 10**7), (deadline, 86400)):
         if not fleet.integer(n, maximum):
             raise ValueError("request counts, tokens and deadlines must be positive")
+    fleet.integer(prefix_tokens, input_tokens)
     if model != "":
         fleet.label(model, fleet.MODEL)
     return dict(lane=lane, requests=requests, input_tokens=input_tokens,
-                output_tokens=output_tokens, deadline=deadline, model=model)
+                output_tokens=output_tokens, deadline=deadline, model=model, prefix_tokens=prefix_tokens)
 
 
 def history(rows, task):
     """Compare requests of similar input and output sizes on this exact route."""
-    similar = []
+    similar, hits = [], []
     verified = set()
     failures = 0
     for r in rows:
@@ -38,8 +39,11 @@ def history(rows, task):
                 and .5 <= r["incoming"] / task["input_tokens"] <= 2
                 and .5 <= r["outgoing"] / task["output_tokens"] <= 2):
             similar.append(r["duration"])
+            if "cached" in r.keys() and r["cached"] is not None and 0 <= r["cached"] <= r["incoming"]:
+                hits.append(r["cached"] / r["incoming"])
     p90 = percentile(similar, .9) if len(similar) >= MIN_SAMPLES else None
-    return dict(calls=len(rows), failures=failures, verified=len(verified), matches=len(similar),
+    ratio = round(100 * sum(hits) / len(hits), 2) if len(hits) >= MIN_SAMPLES else None
+    return dict(cached_pct=ratio, cache_samples=len(hits), calls=len(rows), failures=failures, verified=len(verified), matches=len(similar),
                 p90_s=round(p90, 3) if p90 is not None else None)
 
 
@@ -101,7 +105,9 @@ def choose(task, policy, routes, budget):
         delay = {True: 0, None: 1, False: 2}[r["meets_deadline"]]
         order = {"performance": (eta, price), "economy": (price, eta),
                  "local-only": (eta, price), "local-preferred": (not r["local"], eta)}[policy]
-        return delay, order, stats["failures"] / max(1, stats["calls"]), -stats["verified"], r["worker"]
+        # A history of cache hits breaks ties only. Never promise that a prefix is resident.
+        reuse = (stats.get("cached_pct") or 0) if task.get("prefix_tokens") and r["local"] else 0
+        return delay, order, stats["failures"] / max(1, stats["calls"]), -stats["verified"], -reuse, r["worker"]
 
     ready = min(eligible, key=rank, default=None)
     if ready and not ready["local"] and not ready["meets_deadline"]:
@@ -110,6 +116,8 @@ def choose(task, policy, routes, budget):
               "split" if ready["wave"] < task["requests"] else "fits")
     why = ("No eligible route. Review capacity, model, timing and policy." if not ready else
            ready["worker"] + " · " + ". ".join(ready["reasons"]) + ".")
+    if ready and task.get("prefix_tokens") and ready["local"]:
+        why += " Measured cache reuse breaks ties only. Prefix residency is unknown."
     return dict(policy=policy, workload=task, advisory=True, action=action,
                 worker=ready["worker"] if ready else None, wave=ready["wave"] if ready else 0,
                 estimate_s=ready["estimate_s"] if ready else None,

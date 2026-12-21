@@ -16,12 +16,16 @@ function inferencePanel(plan,usage) {
     stat("API estimate",money(plan.estimated_api_usd))+stat("Potential savings",money(plan.avoided_api_usd))+
     '</div><p>'+e(plan.reason)+'</p><small>No jobs started. Estimates exclude time in the existing queue.</small></section>';
   function card(r) {
-    const m=r.metrics||{}, s=r.stats;
+    const m=r.metrics||{}, s=r.stats, d=r.serving;
+    const topology=!d?"":row("Frontend · engine",e(d.frontend)+" · "+e(d.engine)+" "+e(d.version))+
+      row("Replicas × tensor parallel",n(d.replicas)+" × "+n(d.tp))+
+      row("Context · prefix grouping",n(d.context)+" · "+(d.group_prefixes?"On":"Off"));
     return '<section><div class="ip-tag">'+e(r.local?"Local":"Remote quote")+' · '+e(r.signal)+
       (plan.worker===r.worker?' · Suggested':'')+'</div><h2>'+e(r.worker)+'</h2><small>'+e(r.model)+'</small>'+
       '<div class="ip-stats">'+stat("Assigned slots",n(r.used))+stat("Free in lane",n(r.free))+
       stat("Current limit",n(r.ceiling))+stat("Capacity",n(r.capacity))+'</div>'+
-      row("Engine running / waiting",n(m.running)+" / "+n(m.waiting))+
+      topology+row("Cached input · matched calls",n(s.cached_pct,"%")+" · "+n(s.cache_samples))+
+      row(d?.frontend==="dynamo"?"Frontend active / queued":"Engine running / waiting",n(m.running)+" / "+n(m.waiting))+
       row("KV cache / GPU use",n(m.cache_pct,"%")+" / "+n(m.gpu_pct,"%"))+
       row("Input / output tokens per s",n(m.input_tps)+" / "+n(m.output_tps))+
       row("Mean first token",n(m.ttft_ms," ms"))+
@@ -38,6 +42,7 @@ function inferencePanel(plan,usage) {
     '<small>Bars show responses received. Quality requires a separate check.</small>'+
     a.waves.map(b=>'<details><summary><span>'+e(b.wave)+'</span><progress aria-label="Answers" max="'+b.requests+
       '" value="'+b.answered+'"></progress><b>'+n(b.answered)+' / '+n(b.requests)+'</b></summary>'+
+      (b.sweep||[]).map(t=>row("Fixed replay · "+n(t.slots)+" slots",n(t.seconds," s"))).join("")+
       row("Recorded batch",n(b.elapsed_s," s"))+row("Peak engine requests",n(b.peak))+
       row("Output tokens per s",n(b.output_tps))+row("p90 answered",n(b.p90_s," s"))+
       row("Failures",n(b.failed))+(b.failure_cluster_s!=null?row("Failures clustered near",n(b.failure_cluster_s," s")):"")+

@@ -236,3 +236,47 @@ def test_bad_traces_do_not_replace_history(lab, tmp_path, bad):
 def test_invalid_workloads_fail_closed(lab, args):
     with pytest.raises(ValueError):
         inference.plan("demo", **args)
+
+@pytest.mark.parametrize("family,running,waiting", [
+    ("dynamo", "dynamo_frontend_active_requests", "dynamo_frontend_queued_requests"),
+    ("sglang", "sglang:num_running_reqs", "sglang:num_queue_reqs"),
+])
+def test_engine_adapter_uses_only_declared_metrics(lab, family, running, waiting, monkeypatch):
+    serving = dict(engine="sglang", frontend="dynamo" if family == "dynamo" else "direct",
+                   replicas=1, tp=8, context=2048, group_prefixes=True)
+    lab.providers["gpu"]["serving"] = serving
+    monkeypatch.setattr(config, "load", lambda: lab)
+    raw = [f'{running}{{model="private"}} 4\n{waiting} 0\nvllm:num_requests_running 90']
+    monkeypatch.setattr(loopback, "fetch", lambda p, path, **kw:
+                        {"data": [{"id": "v1"}]} if path == "/models" else raw[0])
+    cluster.configure("machines", 16, 16, 16, ttl=75)
+    assert loopback.sample("machines", "lab", metrics=True) == 12
+    a = inference.plan("demo", prefix_tokens=256)["routes"][0]
+    assert a["serving"]["tp"] == 8 and a["metrics"]["running"] == 4
+    assert "private" not in json.dumps(a)
+    assert inference.plan("demo", input_tokens=2048)["action"] == "defer"
+    for bad in ("", waiting + " nan", waiting + " 1"):
+        raw[0] = running + " 0\n" + bad
+        assert loopback.sample("machines", "lab", metrics=True) == 0
+    serving["replicas"] = 0
+    with pytest.raises(ValueError):
+        inference.plan("demo")
+
+
+def test_grouping_stable_slots_and_cache_tie_break():
+    from fusionopen import serving
+    rows = [dict(slot=i, prefix=p) for i, p in enumerate("abaacb")]
+    assert serving.ordered(rows, {}) == rows
+    assert [b["slot"] for b in serving.ordered(rows, {"serving": {"group_prefixes": True}})] == [0, 2, 3, 1, 5, 4]
+    task = forecast.workload(prefix_tokens=700)
+    with pytest.raises(ValueError):
+        forecast.workload(prefix_tokens=1025)
+    a = forecast.simulate(task)["routes"][0]
+    stats = forecast.history([dict(ok=True, verified=False, duration=1, incoming=1024,
+                                   outgoing=256, cached=512)] * 5, task)
+    assert stats["cached_pct"] == 50
+    b = a | {"worker": "zz", "stats": stats}
+    assert forecast.choose(task, "local-only", [a, b], 0)["worker"] == "zz"
+    assert forecast.choose(forecast.workload(), "local-only", [a, b], 0)["worker"] == a["worker"]
+    b["wave"] = 0
+    assert forecast.choose(task, "local-only", [a, b], 0)["worker"] == a["worker"]

@@ -75,7 +75,7 @@ $("#forecast-form").onsubmit=async e=>{
   e.preventDefault();
   const seq=++cpPending, project=cpSelector.value;
   const params=Object.fromEntries(new FormData(e.target));
-  for (const key of ["requests","input_tokens","output_tokens","deadline"]) params[key]=Number(params[key]);
+  for (const key of ["requests","input_tokens","output_tokens","deadline","prefix_tokens"]) params[key]=Number(params[key]);
   $("#forecast-result").textContent="Calculating…";
   try {
     const result=await cpCall("inference",params);

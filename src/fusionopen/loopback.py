@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import math
 import os
 from pathlib import Path
 import time
@@ -48,17 +47,14 @@ def fetch(provider, path, *, body=None, timeout=5, metrics=False):
 
 def headroom(text, capacity):
     """Subtract running requests conservatively, including any belonging to this coordinator."""
-    values = {}
-    for line in text.splitlines():
-        for name in ("vllm:num_requests_running", "vllm:num_requests_waiting"):
-            if line.startswith((name + "{", name + " ")):
-                count = float(line.rsplit("}", 1)[-1].split()[0] if "{" in line else line.split()[1])
-                if not math.isfinite(count) or count < 0:
-                    raise ValueError("invalid request gauge")
-                values[name] = values.get(name, 0) + math.ceil(count)
-    if len(values) != 2:
+    from .telemetry import parse
+    return _available(parse(text), capacity)
+
+
+def _available(values, capacity):
+    if not {"running", "waiting"} <= values.keys():
         raise ValueError("expected running and waiting gauges")
-    return 0 if values["vllm:num_requests_waiting"] else max(0, capacity - values["vllm:num_requests_running"])
+    return 0 if values["waiting"] else max(0, capacity - values["running"])
 
 
 def sample(name, worker, *, metrics=False):
@@ -80,10 +76,11 @@ def sample(name, worker, *, metrics=False):
             raise ValueError("model missing")
         capacity = pool["capacity"]
         if metrics:
-            from . import inference, telemetry
+            from . import inference, serving, telemetry
             raw = fetch(provider, "/metrics", metrics=True)
-            capacity = headroom(raw, capacity)
-            sample_data = (inference.identity(cfg, w), telemetry.parse(raw))
+            values = telemetry.parse(raw, serving.family(provider))
+            capacity = _available(values, capacity)
+            sample_data = (inference.identity(cfg, w), values)
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         capacity = 0
     cluster.report(name, capacity, observed=observed, sample=sample_data)

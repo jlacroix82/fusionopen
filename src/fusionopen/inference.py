@@ -8,7 +8,7 @@ import time
 from dataclasses import asdict
 from decimal import Decimal
 
-from . import cluster, config, fleet, forecast, inference_replay, ledger, loopback, telemetry
+from . import cluster, config, fleet, forecast, inference_replay, ledger, loopback, serving, telemetry
 
 
 def _digest(value):
@@ -101,7 +101,7 @@ def clear(project):
 
 def _history(db, scope, route, now, task):
     rows = db.execute("""select a.run_id,a.ok,a.finished-a.started duration,
-          u.input_tokens incoming,u.output_tokens outgoing,
+          u.input_tokens incoming,u.output_tokens outgoing,u.cached_tokens cached,
           coalesce(d.verified=1 and r.winner=a.worker and r.status in
                      ('ready','merged','checkpoint','integrated'),0) verified
         from inference_calls i join attempts a on i.attempt=a.id
@@ -173,9 +173,13 @@ def snapshot(db, cfg, project, *, shared=False, policy=None, **params):
         elif name in cooling:
             block = "Worker cooling down"
         stats = _history(db, scope, route, now, task)
+        deployment = serving.profile(provider) if local else None
+        if (deployment and deployment["context"] and not block
+                and task["input_tokens"] + task["output_tokens"] > deployment["context"]):
+            block = "Request exceeds the declared engine context"
         routes.append(forecast.candidate(task, stats, worker=name, model=w.model, local=local,
                                          pool=pool, units=w.units, metrics=metrics, timeout=w.timeout,
-                                         blocked=block, cost=cost))
+                                         blocked=block, cost=cost) | {"serving": deployment})
     decision = forecast.choose(task, selected, routes, budget)
     avoided = min(references) if references and decision["worker"] and decision["estimated_api_usd"] == 0 else None
     return dict(project=project, as_of=now, **decision, budget_usd=budget, replay=archive,

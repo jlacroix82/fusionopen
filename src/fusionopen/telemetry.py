@@ -16,13 +16,33 @@ _NAMES = {
 }
 
 
-def parse(text):
+_DYNAMO = {
+    "dynamo_frontend_active_requests": "running",
+    "dynamo_frontend_queued_requests": "waiting",
+    "dynamo_frontend_input_tokens_total": "input",
+    "dynamo_frontend_output_tokens_total": "output",
+    "dynamo_frontend_time_to_first_token_seconds_sum": "first_sum",
+    "dynamo_frontend_time_to_first_token_seconds_count": "first_count",
+}
+_SGLANG = {
+    "sglang:num_running_reqs": "running",
+    "sglang:num_queue_reqs": "waiting",
+    "sglang:token_usage": "cache",
+    "sglang:prompt_tokens_total": "input",
+    "sglang:generation_tokens_total": "output",
+    "sglang:time_to_first_token_seconds_sum": "first_sum",
+    "sglang:time_to_first_token_seconds_count": "first_count",
+}
+
+
+def parse(text, family="vllm"):
     """Drop labels. Sum counts, use the busiest device for pressure gauges."""
+    names = {"vllm": _NAMES, "dynamo": _DYNAMO, "sglang": _SGLANG}.get(family, {})
     values = {}
     missing = set()
     for line in text.splitlines():
         name, _, rest = line.partition("{")
-        key = _NAMES.get(name if rest else line.partition(" ")[0])
+        key = names.get(name if rest else line.partition(" ")[0])
         if not key:
             continue
         try:
@@ -30,6 +50,8 @@ def parse(text):
             maximum = {"cache": 1, "gpu": 100}.get(key, 1e24)
             if not math.isfinite(value) or not 0 <= value <= maximum:
                 raise ValueError
+            if key in ("running", "waiting"):
+                value = math.ceil(value)
             previous = values.get(key, 0)
             values[key] = max(previous, value) if key in ("cache", "gpu") else previous + value
         except (IndexError, ValueError):

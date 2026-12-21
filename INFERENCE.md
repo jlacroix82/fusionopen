@@ -133,3 +133,49 @@ tab and MCP clients receive the same data inside `model_usage`. No extra
 remote tools are exposed. Imported summaries omit job IDs, prompts, paths,
 responses and credentials. Use `fo inference clear demo` to remove the saved
 settings and replay, retaining ordinary call history.
+
+## Serving profiles in 0.18
+
+An optional provider block describes a **single logical deployment**. The
+endpoint still needs a numeric loopback address and an OpenAI-compatible
+/v1/models and /v1/chat/completions service. Use a dedicated local frontend
+for each pool. For example, with an operator-managed Dynamo frontend:
+
+```yaml
+providers:
+  lab:
+    kind: loopback
+    base_url: http://127.0.0.1:8100/v1
+    serving:
+      frontend: dynamo
+      engine: vllm
+      version: "0.35.0"
+      replicas: 1
+      tp: 8
+      context: 65536
+      group_prefixes: true
+```
+
+Use direct or dynamo with vllm, sglang or tensorrt-llm. Direct also accepts
+openai-compatible. These are operator declarations. No containers, network
+scans, model changes or background probes are started. One tensor-parallel
+group of eight remains one replica. Only the pool determines the slot budget.
+Changing the provider invalidates previous route history and sharing.
+
+With explicit --metrics sampling, /metrics on the same host and port must
+expose both running and waiting gauges for one family. Missing or invalid
+gauges drain the pool. Legacy providers use vLLM. SGLang uses num_running_reqs
+and num_queue_reqs. The [Dynamo 1.8 frontend](https://docs.nvidia.com/dynamo/v1.8.0/reference/observability/metrics-catalog)
+uses active_requests and queued_requests. The latter includes time until
+the first token, so admission is deliberately conservative. Use manual limits
+or external cluster reports for generic or direct TensorRT-LLM endpoints.
+Metrics never mix a frontend with its backing engine.
+
+Group prefixes keeps the original proposal IDs and groups equal input hashes
+at enqueue. It only affects new launches. Queue fairness and caps still apply.
+Use `fo inference plan demo --prefix-tokens 512` to let measured input reuse
+break ties after deadline, cost, timing and reliability. Five comparable
+reports with cache counts are required. Context overflow blocks a forecast.
+The replay sweep compares up to 8, 32, 64 and 128 slots with fixed durations
+and fixed outcomes. Validate on identical inputs and compare verified work
+per hour before changing a live deployment.

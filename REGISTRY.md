@@ -68,7 +68,7 @@ A probe still receives the released handoff text. Keep test requests free of pri
 On an upgraded worker, install the optional `vitals` extra and opt in for this run.
 
 ```sh
-python -m pip install "fusionopen-0.16.0-py3-none-any.whl[vitals]"
+python -m pip install "fusionopen-0.17.0-py3-none-any.whl[vitals]"
 fo runner --profile example --share-vitals
 ```
 

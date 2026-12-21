@@ -14,6 +14,10 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Predictive inference in 0.17.** [Preview a batch](INFERENCE.md) against
+  project permissions, observed call times, protected slots and optional API
+  quotes. Compare completed workloads offline. Jarvis and Companion can explain
+  the recommendation without starting work. Local-only advice is the default.
 - **Companion in 0.16.** [Connect a phone or Cherry Studio](COMPANION.md) to
   one project. Inspect queue activity, see model usage and stream selected private
   captures. Give a trusted browser permission to decide completed handoffs.
@@ -99,8 +103,8 @@ The executable has the owner dashboard built in. Use the Python wheel with
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.16.0-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.16.0-py3-none-any.whl    # Windows
+pip install fusionopen-0.17.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.17.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,

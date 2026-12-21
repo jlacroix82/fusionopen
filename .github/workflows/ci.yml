@@ -17,7 +17,8 @@ jobs:
   test:
     name: ${{ matrix.name }} / py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The Windows matrix can spend most of 20 minutes running the test suite alone.
+    timeout-minutes: ${{ startsWith(matrix.os, 'windows-') && 35 || 20 }}
     strategy:
       fail-fast: false
       matrix:

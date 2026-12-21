@@ -698,6 +698,8 @@ def main(argv=None):
     from . import companion, insights
     companion.commands(sub)
     insights.commands(sub)
+    from . import inference_cli
+    inference_cli.commands(sub)
     studio_commands(sub)
     evidence_commands(sub)
     from . import quality

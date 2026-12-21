@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import shutil
+import sqlite3
 import subprocess
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from .config import Project, home
@@ -25,6 +29,23 @@ def revision(project: Project, ref: str = "HEAD") -> str:
     return _git(project.path, "rev-parse", "--verify", f"{ref}^{{commit}}")
 
 
+@contextmanager
+def _metadata_lock(project: Project):
+    """Serialize Git's worktree registry mutations across workers sharing this home."""
+    common = (project.path / _git(project.path, "rev-parse", "--git-common-dir")).resolve()
+    key = hashlib.sha256(os.fsencode(os.path.normcase(common))).hexdigest()
+    folder = home() / "worktree-locks"
+    folder.mkdir(parents=True, exist_ok=True)
+    # A dedicated SQLite writer lock survives multiple coordinators and is released
+    # on close or process exit. Never hold the job ledger while waiting on Git.
+    with closing(sqlite3.connect(folder / (key + ".sqlite"), timeout=120)) as lock:
+        try:
+            lock.execute("begin immediate")
+        except sqlite3.OperationalError as exc:
+            raise RuntimeError("could not lock the Git worktree registry") from exc
+        yield
+
+
 def create(project: Project, run_id: str, label: str, *, base: str | None = None) -> tuple[Path, str]:
     """Return (workdir, branch). With isolation: none the project folder is used as is."""
     if project.isolation == "none":
@@ -36,7 +57,8 @@ def create(project: Project, run_id: str, label: str, *, base: str | None = None
     branch = f"fo/{run_id}-{label}"
     wt = home() / "worktrees" / project.name / f"{run_id}-{label}"
     wt.parent.mkdir(parents=True, exist_ok=True)
-    _git(project.path, "worktree", "add", "-q", "-b", branch, str(wt), base)
+    with _metadata_lock(project):
+        _git(project.path, "worktree", "add", "-q", "-b", branch, str(wt), base)
     return wt, branch
 
 
@@ -65,12 +87,13 @@ def diff(project: Project, branch: str) -> str:
 def remove(project: Project, workdir: Path, branch: str, delete_branch: bool) -> None:
     if not branch:
         return
-    subprocess.run(["git", "-C", str(project.path), "worktree", "remove", "--force", str(workdir)],
-                   capture_output=True)
-    if workdir.exists():
-        shutil.rmtree(workdir, ignore_errors=True)
-    if delete_branch:
-        subprocess.run(["git", "-C", str(project.path), "branch", "-D", branch], capture_output=True)
+    with _metadata_lock(project):
+        subprocess.run(["git", "-C", str(project.path), "worktree", "remove", "--force", str(workdir)],
+                       capture_output=True)
+        if workdir.exists():
+            shutil.rmtree(workdir, ignore_errors=True)
+        if delete_branch:
+            subprocess.run(["git", "-C", str(project.path), "branch", "-D", branch], capture_output=True)
 
 
 def merge(project: Project, branch: str) -> str:

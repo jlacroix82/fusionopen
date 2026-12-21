@@ -102,7 +102,7 @@ def _run(cfg: Config, rid: str, name: str, prompt: str, workdir: Path | None, ro
         audit.log("cooldown", run_id=rid, worker=name)
     usage = res.meta.get("usage")
     ledger.add_attempt(rid, name, role, res.ok, res.rate_limited, None if res.ok else "error", res.output, t0,
-                       route=cfg.workers[name], usage=usage)
+                       route=cfg.workers[name], usage=usage, cfg=cfg)
     extra = {}
     if res.meta.get("transport") == "acp":
         calls = res.meta.get("tool_calls") or []

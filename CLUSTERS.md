@@ -1,5 +1,9 @@
 # Sharing a local inference cluster
 
+Use [inference planning](INFERENCE.md) to preview a workload against these
+limits without reserving slots. Existing metrics samples can supply live
+engine statistics to the preview.
+
 Use one coordinator and its local SQLite ledger for all cooperating projects.
 A slot is the amount of work one model request can occupy. Choose a budget
 you have measured on your server. A cluster can manage 1–128 slots. This

@@ -1,5 +1,6 @@
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -281,6 +282,31 @@ def test_pool_capacity_affects_editor_choice(setup, fo_home):
     studio.add(bid, "First", ["app.txt"])
     studio.start(bid)
     assert queue.claim()["plan"].workers == ["reviser"]
+
+
+def test_worktree_registry_is_locked_across_linked_checkouts(fo_home, repo):
+    from fusionopen import worktree
+    project = config.Project("source", repo)
+    path, branch = worktree.create(project, "sample", "editor")
+    linked = config.Project("linked", path)
+    waiting, entered = threading.Event(), threading.Event()
+
+    def open_linked():
+        waiting.set()
+        with worktree._metadata_lock(linked):
+            entered.set()
+
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            with worktree._metadata_lock(project):
+                attempt = pool.submit(open_linked)
+                assert waiting.wait(5)
+                assert not entered.wait(.4)
+            attempt.result(timeout=10)
+            assert entered.is_set()
+        assert len(list((fo_home / "worktree-locks").glob("*.sqlite"))) == 1
+    finally:
+        worktree.remove(project, path, branch, delete_branch=True)
 
 
 def test_incompatible_parallel_changes_preserve_previous_tip(setup, repo):

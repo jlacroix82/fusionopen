@@ -1,5 +1,9 @@
 # Companion for a phone, tablet or Cherry Studio
 
+With the usage permission and explicit owner sharing, the **Inference** tab
+shows [advisory routing and saved replay summaries](INFERENCE.md). The
+same report appears in the existing read-only `model_usage` MCP tool.
+
 Companion gives one client access to one registered project. The owner chooses
 which information it can see. An existing local installation keeps working
 without a new network listener. Running Companion reads the coordinator ledger
@@ -27,7 +31,7 @@ The new tables and indexes are additive. Existing device, queue and Studio
 records stay in place. Use the same release for processes writing the ledger.
 
 ```sh
-python -m pip install "fusionopen-0.16.0-py3-none-any.whl[companion,visual]"
+python -m pip install "fusionopen-0.17.0-py3-none-any.whl[companion,visual]"
 fo companion serve
 ```
 

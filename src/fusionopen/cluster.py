@@ -25,10 +25,11 @@ def configure(name, capacity, day, night, *, interactive=1, night_start=22, nigh
                    (name, day, night, night_start, night_end, interactive, ttl))
         # Never use an old signal after the owner changes the source or freshness policy.
         db.execute("delete from cluster_reports where name=?", (name,))
+        db.execute("delete from inference_signals where pool=?", (name,))
     audit.log("cluster_configured", pool=name, capacity=capacity, day=day, night=night)
 
 
-def report(name, available, *, observed=None):
+def report(name, available, *, observed=None, sample=None):
     """An external ceiling inclusive of our active work. A zero drains the pool."""
     with ledger.db(write=True) as db:
         row = db.execute("""select p.capacity, l.ttl from pools p join cluster_limits l using(name)
@@ -36,10 +37,17 @@ def report(name, available, *, observed=None):
         if not row or not row["ttl"]:
             raise ValueError("configure a cluster with a positive signal TTL first")
         fleet.integer(available, row["capacity"])
-        db.execute("""insert into cluster_reports values (?,?,?)
-                      on conflict(name) do update set available=excluded.available, observed=excluded.observed
-                      where excluded.observed>=cluster_reports.observed""",
-                   (name, available, time.time() if observed is None else observed))
+        stamp = time.time() if observed is None else observed
+        changed = db.execute(
+            """insert into cluster_reports values (?,?,?)
+               on conflict(name) do update set available=excluded.available, observed=excluded.observed
+               where excluded.observed>=cluster_reports.observed""", (name, available, stamp)).rowcount
+        if changed:
+            if sample is None:
+                db.execute("delete from inference_signals where pool=?", (name,))
+            else:
+                from .telemetry import record
+                record(db, name, stamp, row["ttl"], *sample)
 
 
 def limits(db, now):

@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#0d1522">
   <title>FusionOpen · Companion</title>
   <link rel="stylesheet" href="/companion.css">
+  <link rel="stylesheet" href="/inference.css">
+  <script src="/inference.js" defer></script>
   <script src="/companion.js" defer></script>
 </head>
 <body>
@@ -32,6 +34,7 @@
       <button data-page="captures">Captures</button>
       <button data-page="reviews">Reviews</button>
       <button data-page="models">Models</button>
+      <button data-page="inference">Inference</button>
     </nav>
     <div id="overview">
       <div id="counts" class="tiles"></div>
@@ -48,6 +51,7 @@
       <h2>Result reviews</h2><p>Review completed handoffs. Accepting closes a result without merging code or starting more work.</p>
       <div id="pending"></div>
     </div>
+    <div id="inference" hidden></div>
     <div id="models" hidden>
       <div class="row"><h2>Worker activity</h2><select aria-label="Measurement window" id="period">
         <option value="1">Last hour</option><option value="24" selected>Last 24 hours</option>

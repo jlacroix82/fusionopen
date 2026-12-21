@@ -165,3 +165,26 @@ def test_specialist_conversation_releases_slot_and_carries_history(routes, monke
     assert not desk.session("A", sid, "reset")["turns"]
     with pytest.raises(ValueError):
         desk.talk("B", sid, "foreign", "m3")
+
+def test_phone_thread_is_pinned_and_private(routes, monkeypatch):
+    from fusionopen import companion, mobile, desk
+    cluster.configure("gpu", 6, 4, 4)
+    profile = insights.create("A", "Analyst", "advisor", "ask", "Explain")["id"]
+    edit = insights.create("A", "Editor", "editor", "code", "Change")["id"]
+    def phone(name):
+        g = companion.issue("A", "phone", "browser", ["chat"], profile=name)
+        return companion.login(g["key"])[0]
+    with pytest.raises(ValueError):
+        phone(edit)
+    sid = phone(profile)
+    monkeypatch.setattr(engine, "run_worker", lambda *a, **kw: Result("advisor", True, "Private reply"))
+    data = dict(op="ask", prompt="Clarify", nonce="q1")
+    with pytest.raises(ValueError):
+        mobile.act(sid, data | {"profile": edit})
+    assert mobile.act(sid, data) == mobile.act(sid, data)
+    coordinator.perform(coordinator.claim())
+    assert companion.read(sid)["studio"]["chat"]["turns"][0]["reply"] == "Private reply"
+    assert not desk.activity("A")["sessions"][0]["turns"]
+    assert not companion.read(phone(profile))["studio"]["chat"]["turns"]
+    insights.remove("A", profile)
+    assert companion.read(sid)["studio"]["chat"] is None

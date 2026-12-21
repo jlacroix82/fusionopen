@@ -13,7 +13,7 @@ from . import artifacts, config, coordinator, insights, ledger, team
 
 BROWSER = "browser"
 MCP = "mcp"
-EXTRAS = {"usage", "media", "review"}
+EXTRAS = {"usage", "media", "review", "directions", "choices", "chat", "control"}
 
 
 def _binding(project):
@@ -38,10 +38,12 @@ def _log(db, project, subject, action, target=None):
                (project, subject, action, target, time.time()))
 
 
-def issue(project, label, client, scopes=(), hours=24):
+def issue(project, label, client, scopes=(), hours=24, board="", profile=""):
     if (client not in (MCP, BROWSER) or not isinstance(scopes, (tuple, list))
             or not all(isinstance(x, str) and x in EXTRAS for x in scopes)
-            or (client == MCP and "review" in scopes)):
+            or (client == MCP and set(scopes) - {"usage", "media"})
+            or not isinstance(board, str) or not isinstance(profile, str)
+            or bool(board) != ("control" in scopes) or bool(profile) != ("chat" in scopes)):
         raise ValueError("choose a browser or read-only MCP grant and valid permissions")
     if type(hours) is not int or not 1 <= hours <= 720:
         raise ValueError("choose 1 to 720 hours")
@@ -52,6 +54,9 @@ def issue(project, label, client, scopes=(), hours=24):
         db.execute("insert into companion_keys values(?,?,?,?,?,?,?,?,?,null)",
                    (gid, project, _binding(project), label, client, json.dumps(sorted(set(scopes))),
                     _digest(key), now, expires))
+        if board or profile:
+            from . import mobile
+            mobile.bind(db, gid, project, board, profile)
         _log(db, project, gid, "issued")
     return {"id": gid, "key": key, "expires": expires}
 
@@ -182,7 +187,12 @@ def owner(project):
         events = [dict(r) for r in db.execute("""select action,subject,target,created from companion_log
             where project=? order by seq desc limit 30""", (project,))]
         media = _catalog(db, project, owner=True)
-    return dict(keys=keys, events=events, media=media)
+        rounds = [dict(r) for r in db.execute("""select s.board,s.worker,s.state from swarms s
+            join studios b on b.id=s.board where b.project=? and b.state='draft'
+            and s.state in ('draft','paused','running')""", (project,))]
+        advisors = [dict(r) for r in db.execute(
+            "select id,name,worker from specialists where project=? and kind='ask'", (project,))]
+    return dict(keys=keys, events=events, media=media, rounds=rounds, advisors=advisors)
 
 
 def _overview(db, project):
@@ -245,6 +255,9 @@ def read(sid, hours=24):
         if "review" in g["scopes"]:
             out["pending"] = [_review(r) for r in db.execute("""select * from handoffs where project=?
                 and parent is null and state='review' order by updated limit 20""", (project,))]
+        if set(g["scopes"]) & {"directions", "choices", "control", "chat"}:
+            from . import mobile
+            out["studio"] = mobile.report(db, g)
         return out
 
 
@@ -265,7 +278,7 @@ def mcp_report(token, kind, hours=24):
 def _issue_file(a):
     # Never print a usable credential to stdout or accept it in command arguments.
     with os.fdopen(os.open(Path(a.file), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as f:
-        info = issue(a.project, a.label, a.client, a.allow, a.hours)
+        info = issue(a.project, a.label, a.client, a.allow, a.hours, a.board, a.profile)
         try:
             f.write(info.pop("key"))
             f.flush()
@@ -298,6 +311,8 @@ def commands(sub):
     cmd.add_argument("--client", choices=[BROWSER, MCP], required=True)
     cmd.add_argument("--allow", choices=sorted(EXTRAS), action="append", default=[])
     cmd.add_argument("--hours", type=int, default=24)
+    cmd.add_argument("--board", default="", help="exact prepared proposal board for control")
+    cmd.add_argument("--profile", default="", help="pinned local API advice specialist for chat")
     cmd.add_argument("--file", required=True)
     cmd.set_defaults(fn=_issue_file)
     for name, fn, fields in (("list", owner, ()), ("revoke", revoke, ("grant",)),

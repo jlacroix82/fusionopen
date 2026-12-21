@@ -9,13 +9,64 @@ which information it can see. An existing local installation keeps working
 without a new network listener. Running Companion reads the coordinator ledger
 and never starts a scheduler, dispatcher, model or worker.
 
+## Mobile Studio in 0.20
+
+Old keys keep their permissions. For a first trial, choose **Companion →
+Access & sharing** on the owner dashboard. Create a browser key with **View
+shared captures** and **Send directions and mark shared captures**. Keep the
+key private. Sign into Companion over your private HTTPS connection.
+
+1. Open **Captures**, play a shared MP4, pause, and tap **Mark frame**.
+   Drag over the area or use the whole frame. Type or dictate the change.
+   The browser sends text, playback milliseconds and normalized coordinates.
+   The coordinator binds the mark to the publication, SHA-256 and known
+   Studio revisions. Unlinked recordings stay unlinked. A cue is a viewer
+   observation, not proof of a rendered frame or a passing QA result.
+2. Open **Companion → Activity** on the owner dashboard, choose **View marked
+   frame** and reply. The coordinator rechecks the capture, decodes the cue
+   locally with the visual extra and FFmpeg for video, and draws the region.
+   Optionally attach your reply as a suggestion on a waiting edit. Use
+   **Studio** on the phone to see replies after refresh. Directions alone
+   never start work. The trusted Hermes lead can read `companion_inbox` and
+   respond through `companion_reply`. It must be asked to check the inbox
+   or have its own scheduled workflow. No automatic model polling is added.
+3. **Enable alerts** asks for browser notifications about new choices and
+   replies on refresh while open and visible. Closed-page push is unsupported.
+   **Dictate** requests on-device speech recognition only on supporting
+   browsers. Otherwise use text or the keyboard's dictation feature. Check
+   the device's own speech settings for privacy. No audio is uploaded to FO.
+
+### Optional browser grants
+
+Each grant is scoped to a project and expires. Existing and new MCP keys
+remain read-only. Never give compute controls to a viewer.
+
+| Permission | Authority |
+| --- | --- |
+| directions | Send project notes and see replies for this key. Add media to mark published frames. |
+| choices | Answer open [Studio decisions](ACTIVITY.md). A running board can reserve a previously authorized edit. |
+| chat | Send advice requests to exactly one pinned local API specialist with a pool. Queue and capacity limits apply. Each key has its own history. |
+| control | Launch, pause or resume one exact prepared local proposal round. Preparation changes invalidate the grant. Already claimed jobs may finish. A paused round keeps its deadline. |
+
+```sh
+fo companion issue demo phone --client browser --allow media --allow directions --hours 24 --file phone.key
+fo companion issue demo reviewer --client browser --allow choices --file choices.key
+fo companion issue demo analyst --client browser --allow chat --profile SPECIALIST --file analyst.key
+fo companion issue demo operator --client browser --allow control --board BOARD --file operator.key
+```
+
+The last two commands can authorize compute. Revocation prevents future
+requests and does not cancel queued work. Control cannot start a Studio
+edit phase, change workers, merge code or run a shell. No new listener is
+required. The owner and the trusted Hermes tools remain private.
+
 ## Choose the right connection
 
 | Connection | Use it for | Authority |
 | --- | --- | --- |
 | Local owner dashboard at `fo serve` | Set up the project, grants, media and specialist profiles | Full coordinator controls. Runs the normal queue runner. Keep on loopback. |
 | Local `fo mcp` | Existing trusted lead agents | Includes tools that can submit and run work. Keep private. |
-| Companion browser at `/` | Progress, model usage, video, images and reviewed handoffs | One project with explicit, optional permissions |
+| Companion browser at `/` | Progress, media, handoffs and authorized Studio controls | One project with explicit, optional permissions including Studio actions |
 | Companion Streamable HTTP at `/mcp` | A Cherry Studio agent or another compatible client | One to three read-only tools, depending on permissions |
 | [Lightweight worker](EDGE.md) | Contribute compute | Separate worker pairing, project policy and task grants |
 
@@ -31,7 +82,7 @@ The new tables and indexes are additive. Existing device, queue and Studio
 records stay in place. Use the same release for processes writing the ledger.
 
 ```sh
-python -m pip install "fusionopen-0.19.0-py3-none-any.whl[companion,visual]"
+python -m pip install "fusionopen-0.20.0-py3-none-any.whl[companion,visual]"
 fo companion serve
 ```
 

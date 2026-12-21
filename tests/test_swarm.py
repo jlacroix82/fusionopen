@@ -208,3 +208,51 @@ def test_visual_pairs_and_memory(ready, tmp_path, fo_home):
     artifacts._blob(fo_home / "artifacts", obj["digest"]).write_bytes(b"corrupt")
     with pytest.raises(ValueError):
         continuity.preview(pair, "after")
+
+def test_phone_round_pins_one_prepared_plan_and_honors_pause(ready):
+    from fusionopen import companion, mobile
+    bid, item, prompts = ready
+    swarm.prepare(bid, "reader")
+    def phone():
+        grant = companion.issue("demo", "phone", "browser", ["control"], board=bid)
+        return companion.login(grant["key"])[0]
+    sid = phone()
+    def command(action):
+        return dict(op="round", version=companion.read(sid)["studio"]["round"]["version"], action=action)
+    first = command("launch")
+    swarm.prepare(bid, "reader", minutes=44)
+    assert companion.read(sid)["studio"]["round"] is None
+    with pytest.raises(ValueError):
+        mobile.act(sid, first)
+    sid = phone()
+    launch = command("launch")
+    coordinator.pause(True)
+    with pytest.raises(ValueError):
+        mobile.act(sid, launch)
+    coordinator.pause(False)
+    mobile.act(sid, launch)
+    with pytest.raises(ValueError):
+        mobile.act(sid, launch)
+    mobile.act(sid, command("pause"))
+    assert coordinator.claim() is None
+    mobile.act(sid, command("launch"))
+    with ledger.db() as db:
+        assert db.execute("select count(*) from jobs").fetchone()[0] == 4
+    assert not prompts
+
+
+def test_phone_choice_cannot_be_forged_or_start_a_draft(ready):
+    from fusionopen import companion, mobile, desk
+    bid, item, prompts = ready
+    q = desk.ask("demo", bid, item, "Foam?", ["Keep", "Remove"])["id"]
+    grant = companion.issue("demo", "phone", "browser", ["choices"])
+    sid = companion.login(grant["key"])[0]
+    assert companion.read(sid)["studio"]["questions"][0]["id"] == q
+    cmd = dict(op="answer", decision=q, answer="Keep")
+    with pytest.raises(ValueError):
+        mobile.act(sid, cmd | {"answer": "anything"})
+    mobile.act(sid, cmd)
+    assert not coordinator.claim()
+    companion.revoke("demo", grant["id"])
+    with pytest.raises(PermissionError):
+        mobile.act(sid, cmd)

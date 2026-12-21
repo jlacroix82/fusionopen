@@ -140,25 +140,29 @@ def _state(con, board, state):
 
 
 def launch(board):
-    cfg = config.load()
     with ledger.db(write=True) as con:
-        s = _round(con, board)
-        b = studio._row(con, board)
-        worker = s["worker"]
-        p, grant = _route(cfg, b, worker)
-        if (b["state"] != "draft" or s["state"] not in ("draft", "paused") or grant != s["scope"]
-                or s["revision"] != b["head"] or (s["deadline"] is not None and time.time() >= s["deadline"])):
-            raise ValueError("proposal round unavailable or changed")
-        if s["state"] == "draft":
-            plan = Plan("ask", "swarm", [worker], "standard", "studio", "brief")
-            from . import serving
-            rows = con.execute("select * from briefs where board=? order by slot", (board,)).fetchall()
-            for row in serving.ordered(rows, cfg.providers[cfg.workers[worker].provider]):
-                rid = coordinator.enqueue(con, p, plan, row["subject"] + " · " + row["role"], grant,
-                                          base=s["revision"], lane="batch", cfg=cfg)
-                con.execute("update briefs set job=? where board=? and slot=?", (rid, board, row["slot"]))
-            con.execute("update swarms set deadline=? where board=?", (time.time() + s["minutes"] * 60, board))
-        _state(con, board, "running")
+        begin(con, board)
+
+
+def begin(con, board):
+    cfg = config.load()
+    s = _round(con, board)
+    b = studio._row(con, board)
+    worker = s["worker"]
+    p, grant = _route(cfg, b, worker)
+    if (b["state"] != "draft" or s["state"] not in ("draft", "paused") or grant != s["scope"]
+            or s["revision"] != b["head"] or (s["deadline"] is not None and time.time() >= s["deadline"])):
+        raise ValueError("proposal round unavailable or changed")
+    if s["state"] == "draft":
+        plan = Plan("ask", "swarm", [worker], "standard", "studio", "brief")
+        from . import serving
+        rows = con.execute("select * from briefs where board=? order by slot", (board,)).fetchall()
+        for row in serving.ordered(rows, cfg.providers[cfg.workers[worker].provider]):
+            rid = coordinator.enqueue(con, p, plan, row["subject"] + " · " + row["role"], grant,
+                                      base=s["revision"], lane="batch", cfg=cfg)
+            con.execute("update briefs set job=? where board=? and slot=?", (rid, board, row["slot"]))
+        con.execute("update swarms set deadline=? where board=?", (time.time() + s["minutes"] * 60, board))
+    _state(con, board, "running")
 
 
 def pause(board):

@@ -287,6 +287,15 @@ create table if not exists companion_media (
   id text primary key, project text not null, artifact text unique not null, title text not null,
   mime text not null, digest text not null, created real not null
 );
+create table if not exists companion_targets (
+  grant_id text primary key, board text, plan text, profile text
+);
+create table if not exists companion_notes (
+  id text primary key, project text not null, binding text not null, author text not null,
+  nonce text not null, created real not null, message text not null, anchor text,
+  reply text, answered real, target text, unique(author,nonce)
+);
+create index if not exists notes_project on companion_notes(project,created);
 create table if not exists companion_log (
   seq integer primary key, project text not null, subject text not null, action text not null,
   target text, created real not null

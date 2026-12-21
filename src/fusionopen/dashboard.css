@@ -291,3 +291,8 @@ pre {background:var(--bg); padding:14px; max-height:420px; overflow:auto; border
 #cp-activity form {display:grid;gap:10px;margin-top:10px}
 #cp-activity .desk-empty {color:var(--muted)}
 #cp-activity .line {flex-wrap:wrap}
+
+#cp-extra {padding:12px;display:grid;gap:10px;border:1px solid var(--line);border-radius:10px}
+#cp-extra legend {font-weight:600}
+
+#cp-activity article img {width:100%;border-radius:10px}

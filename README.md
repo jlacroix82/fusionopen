@@ -14,6 +14,8 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Mobile Studio in 0.20.** [Mark a frame and send directions](COMPANION.md#mobile-studio-in-020).
+  Grant decisions, local advice or one proposal round separately.
 - **Activity in 0.19.** [Keep specialist conversations and gate individual Studio edits](ACTIVITY.md).
 - **Serving profiles in 0.18.** [Describe local engines and Dynamo](INFERENCE.md#serving-profiles-in-018),
   group proposal prefixes and compare concurrency from recorded work.
@@ -106,8 +108,8 @@ The executable has the owner dashboard built in. Use the Python wheel with
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.19.0-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.19.0-py3-none-any.whl    # Windows
+pip install fusionopen-0.20.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.20.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,

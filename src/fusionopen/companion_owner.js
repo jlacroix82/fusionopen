@@ -31,6 +31,9 @@ function cpAccess(info) {
       ' · Progress'+g.scopes.map(x=>" · "+esc(x)).join("")+'</p><small>'+esc(cpDate(g.expires))+
       ' expiry · '+esc(g.id.slice(-8))+'</small>'+(state==="Active"?'<div class="actions">'+buttons("revoke",g.id,"Revoke")+'</div>':'')+'</article>';
   }).join("") || '<p>No keys issued yet.</p>';
+  options($("#cp-issue").elements.board,info.rounds.map(b=>[b.board,b.board+" · "+b.worker+" · "+b.state]),"Select a prepared board");
+  options($("#cp-issue").elements.profile,info.advisors.map(s=>[s.id,s.name+" · "+s.worker]),"Select a local API specialist");
+  cpTargets();
   const shared=new Set(info.media.map(m=>m.artifact));
   const files=data.artifacts.filter(a=>a.project===cpSelector.value && a.kind==="evidence" && !shared.has(a.id));
   options($("#cp-publish").elements.artifact,files.map(a=>[a.id,a.name+" · "+a.id.slice(-6)]),"Choose a capture");
@@ -111,10 +114,21 @@ $("#cp-reload").onclick=$("#cp-period").onchange=loadCompanion;
 
 function cpType() {
   const mcp=$("#cp-issue").elements.client.value==="mcp";
+  $("#cp-extra").hidden=mcp;
+  $("#cp-extra").disabled=mcp;
+  for(const b of all("#cp-extra input")) b.checked=false;
+  cpTargets();
   $("#cp-review").hidden=mcp;
   $("#cp-review input").checked=false;
   $("#cp-media-label").textContent=mcp?"List shared capture titles":"View shared captures";
 }
+function cpTargets(){
+  for(const [scope,name] of [["chat","profile"],["control","board"]]){
+    const on=$("#cp-extra input[value="+scope+"]").checked, field=$("#cp-issue").elements[name];
+    field.disabled=!on;field.required=on;field.parentElement.hidden=!on;
+  }
+}
+$("#cp-extra").onchange=cpTargets;
 $("#cp-issue").elements.client.onchange=cpType;
 
 for (const op of ["issue","publish","add"]) {
@@ -194,8 +208,18 @@ function cpActivity(info) {
     '<button data-profile="'+esc(s.id)+'" data-session="reset">New session</button></div>'+
     (s.paused?"":'<form data-desk="talk" data-profile="'+esc(s.id)+'"><textarea aria-label="Task for '+esc(s.name)+'" name="prompt" rows="2" maxlength="4000" required placeholder="Continue with this specialist"></textarea>'+
     '<button class="primary">Queue '+(s.kind==="code"?"edit":"question")+'</button></form>'))+'</article>';
+  const messages=info.messages.map(m=>{
+    const a=m.anchor, ref=a?'<small>'+esc(a.title)+' · '+(a.ms/1000).toFixed(3)+' s · '+esc(a.box?("Marked area · "+a.box.map(v=>(v/100).toFixed(1)+"%").join(", ")):"full frame")+
+      ' · '+esc(a.builds.map(b=>b.revision.slice(0,10)).join(", ")||"revision unknown")+' · SHA-256 '+esc(a.digest.slice(0,12))+'</small><button data-cue="'+esc(m.id)+'">View marked frame</button>':"";
+    return '<article><small>'+cpDate(m.created)+'</small>'+ref+'<p>'+esc(m.message)+'</p>'+
+      (m.answered?'<small>Reply · '+esc(m.reply)+'</small>':'<form data-desk="reply" data-note="'+esc(m.id)+'">'+
+       '<label>Response<textarea name="message" required maxlength="1200" rows="2"></textarea></label><label>Also send the reply to a waiting edit<select name="item">'+
+       '<option value="">Reply only</option>'+info.backlog.map(t=>'<option value="'+esc(t.item)+'">'+esc(t.board+" · "+t.task)+'</option>').join("")+
+       '</select></label><button class="primary">Send reply</button></form>')+'</article>';
+  }).join("");
   root.innerHTML='<div class="columns"><div><section><h2>Needs your decision · '+info.pending.length+'</h2>'+
-    (gates||empty("No open decisions."))+questions+'</section><section><h2>Studio activity</h2>'+
+    (gates||empty("No open decisions."))+questions+'</section><section><h2>Phone directions</h2>'+
+    (messages||empty("No directions yet."))+'</section><section><h2>Studio activity</h2>'+
     (info.events.map(e=>'<article><small>'+cpDate(e.at)+' · '+esc(e.studio)+'</small><strong>'+esc(e.kind)+'</strong><p>'+esc(e.detail)+'</p></article>').join("")||empty("No board events."))+
     '</section></div><aside><section><h2>Specialist conversations</h2><p>Four completed turns carry forward. No slot stays reserved between turns.</p>'+
     (info.sessions.map(specialist).join("")||empty("Add a profile under Specialists to begin."))+'</section><section><h2>Recent assignments</h2>'+
@@ -209,6 +233,17 @@ function cpActivity(info) {
   }
   root.onclick=e=>{
     const d=e.target.dataset;
+    if (d.cue) {
+      const btn=e.target;
+      btn.disabled=true;
+      fetch("/api/companion/mark",{method:"POST",headers:{"content-type":"application/json","x-fusionopen-token":TOKEN},
+        body:JSON.stringify({project:info.project,note:d.cue})}).then(async r=>{
+        if(!r.ok)throw Error("Capture unavailable. Verify publication, the cue and FFmpeg.");
+        const url=URL.createObjectURL(await r.blob()),image=new Image();
+        image.alt="Frame with feedback region";image.onload=image.onerror=()=>URL.revokeObjectURL(url);
+        image.src=url;btn.replaceWith(image);
+      }).catch(e=>{btn.disabled=false;$("#cp-status").textContent=e.message;});
+    }
     if (d.resolve) {
       const q=info.pending.find(x=>x.id===d.resolve), answer=q.options[d.index];
       if(confirm("Record “"+answer+"”? An active board can continue.")) save("answer",{decision:q.id,answer},e.target);
@@ -222,6 +257,8 @@ function cpActivity(info) {
     if(d.desk==="ask"){
       const {board,item}=info.backlog[values.target];
       save("ask",{board,item,question:values.question,options:values.choices.trim().split("\n")},e.submitter);
+    } else if(d.desk==="reply"){
+      save("reply",{note:d.note,message:values.message,item:values.item},e.submitter);
     } else if(d.desk==="talk"){
       if(!confirm("Queue a new assignment with this specialist?"))return;
       d.nonce ||= crypto.randomUUID();

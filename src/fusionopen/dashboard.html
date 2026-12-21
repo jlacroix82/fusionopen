@@ -332,7 +332,15 @@
           <label><input type="checkbox" name="scopes" value="usage"> Model names and measurements</label>
           <label><input type="checkbox" name="scopes" value="media"> <span id="cp-media-label">View shared captures</span></label>
           <label id="cp-review"><input type="checkbox" name="scopes" value="review"> Read and decide completed handoffs</label>
-          <small>No execution, project files, machine controls or merges. Only grant reviews to the person responsible for accepting results.</small>
+          <fieldset id="cp-extra"><legend>Optional phone controls</legend>
+            <label><input type="checkbox" name="scopes" value="directions"> Send directions and mark shared captures</label>
+            <label><input type="checkbox" name="scopes" value="choices"> Answer Studio choices and unblock active edits</label>
+            <label><input type="checkbox" name="scopes" value="chat"> Queue local advice requests</label>
+            <label hidden>Advice specialist<select name="profile" disabled></select></label>
+            <label><input type="checkbox" name="scopes" value="control"> Start or pause one prepared proposal round</label>
+            <label hidden>Prepared round<select name="board" disabled></select></label>
+            <small>Advice and round controls can consume compute. Grant only to a trusted operator. No shell or merge access.</small>
+          </fieldset>
           <div class="actions"><button class="primary">Create access key</button></div>
         </form></section>
         <section><h2>Connection guide</h2>

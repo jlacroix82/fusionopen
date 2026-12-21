@@ -118,6 +118,20 @@ def application(origin):
         except (ValueError, RecursionError):
             return _error(409)
 
+    async def action(request):
+        from . import mobile
+        if request.headers.get("content-type", "").split(";")[0] != "application/json":
+            return _error(400)
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                return _error(400)
+            return JSONResponse(await run_in_threadpool(mobile.act, request.cookies.get(cookie), payload))
+        except PermissionError:
+            raise
+        except (ValueError, TypeError, RecursionError, OSError):
+            return _error(409)
+
     def media(request):
         ranges = request.headers.getlist("range")
         if ranges and (len(ranges) != 1 or not re.fullmatch(r"bytes=\d{0,15}-\d{0,15}", ranges[0])):
@@ -135,6 +149,7 @@ def application(origin):
                             Route("/inference.js", static), Route("/inference.css", static),
                             Route("/login", login, methods=["POST"]), Route("/logout", logout, methods=["POST"]),
                             Route("/report/{hours:int}", report), Route("/media/{media}", media),
+                            Route("/studio", action, methods=["POST"]),
                             Route("/decision", decision, methods=["POST"])],
                     exception_handlers={PermissionError: refused, ValueError: refused}, lifespan=lifespan)
 

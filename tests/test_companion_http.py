@@ -128,3 +128,16 @@ def test_http_scopes_and_playback(running, tmp_path):
         assert http.get(link).status_code == 404
         c.revoke("Demo", browser["id"])
         assert http.get("/report/24").status_code == 401
+
+def test_mobile_http_requires_live_browser_and_origin(running):
+    grant = c.issue("Demo", "test", "browser", ["directions"])
+    headers = {"Origin": running, "X-FusionOpen": "companion"}
+    data = {"op": "note", "nonce": "once", "message": "Test", "anchor": None}
+    with httpx2.Client(base_url=running, trust_env=False) as client:
+        assert client.post("/studio", headers=headers, json=data).status_code == 401
+        assert client.post("/login", headers=headers | {"Authorization": "Bearer " + grant["key"]}).status_code == 204
+        assert client.post("/studio", json=data).status_code == 403
+        assert client.post("/studio", headers=headers, json=data).status_code == 200
+        assert client.post("/studio", headers=headers, json=data | {"op": "merge"}).status_code == 409
+        c.revoke("Demo", grant["id"])
+        assert client.post("/studio", headers=headers, json=data).status_code == 401

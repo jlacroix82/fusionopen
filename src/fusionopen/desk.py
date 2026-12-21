@@ -160,12 +160,14 @@ def activity(project):
             where j.project=? order by j.created desc limit 30""", (project,))]
         for j in jobs:
             j["task"] = j["task"][:140]
-        return dict(project=project, pending=pending, backlog=backlog, sessions=sessions, events=events, jobs=jobs)
+        from . import mobile
+        return dict(project=project, pending=pending, backlog=backlog, sessions=sessions,
+                    messages=mobile.notes(db, project), events=events, jobs=jobs)
 
 
 def commands(sub):
-    commands = sub.add_parser("activity", help="decisions and persistent specialist conversations")
-    ops = commands.add_subparsers(dest="op", required=True)
+    parser = sub.add_parser("activity", help="decisions and persistent specialist conversations")
+    ops = parser.add_subparsers(dest="op", required=True)
     for op, fn, fields in (("show", activity, ()), ("ask", ask, ("board","item","question","options")),
                            ("answer", answer, ("decision","answer")), ("session", session, ("profile","action")),
                            ("talk", talk, ("profile","prompt","nonce"))):

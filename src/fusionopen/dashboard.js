@@ -57,6 +57,7 @@ function page(id) {
   all(".page").forEach(x => x.hidden = x.id !== id);
   if (id==="studio") loadBoard();
   if (id==="network") loadRegistry();
+  if (id==="companion") loadCompanion();
   all("[data-page]").forEach(x => x.classList.toggle("selected", x.dataset.page === id));
   window.scrollTo(0, 0);
 }
@@ -693,6 +694,7 @@ async function refresh() {
     $("#service").textContent = data.queue.paused ? "Dispatch paused" : "Coordinator online";
     $("#service").className = "pill "+(data.queue.paused?"warn":"ok");
     syncOptions();
+    if (!$("#companion").hidden && syncCompanion()) loadCompanion();
     if (!initialized) { wizard(!data.objectives.length); initialized = true; }
     goals(); tables(); teamView();
     loadBoard();

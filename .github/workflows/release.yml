@@ -43,6 +43,8 @@ jobs:
           fo init
           fo cluster set smoke --capacity 8 --day 4 --night 8
           fo cluster status
+          fo companion --help
+          fo specialist --help
           fo edge export standalone.py
           python -I -S standalone.py benchmark
       - uses: actions/upload-artifact@v4
@@ -88,6 +90,7 @@ jobs:
           FUSIONOPEN_HOME: ${{ runner.temp }}/fohome
         run: |
           { ./dist/fo --help && ./dist/fo init && ./dist/fo status && ./dist/fo cluster status &&
+            ./dist/fo companion --help && ./dist/fo specialist --help &&
             ./dist/fo edge export standalone.py && python -I -S standalone.py benchmark; } 2>&1 | tee "$RUNNER_TEMP/step.log"; exit ${PIPESTATUS[0]}
       - name: Show the failure on the PR
         if: failure()

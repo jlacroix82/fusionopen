@@ -22,7 +22,25 @@ header {background:var(--card); border-bottom:1px solid var(--line)}
 .brand {font-size:19px; letter-spacing:-.7px}
 .logo,.icon {background:var(--soft); color:var(--accent); display:grid; place-items:center; width:34px; height:34px; border-radius:10px; flex:none}
 .logo {background:var(--accent); color:var(--on)}
-nav {gap:3px}
+nav {gap:3px;overflow-x:auto}
+nav button {white-space:nowrap;flex:none}
+#cp-nav {margin-bottom:16px}
+#cp-nav [aria-pressed=true] {background:var(--soft);border-color:var(--accent);color:var(--accent)}
+#companion .between,#companion .section-head {flex-wrap:wrap}
+#companion select,#companion form {max-width:100%}
+#cp-status:not(:empty) {margin:12px 0}
+#cp-roster p {white-space:pre-wrap}
+#cp-keys article,#cp-library article,#cp-roster article {margin:16px 0 0;padding-top:16px;border-top:1px solid var(--line)}
+#cp-metrics {font-variant-numeric:tabular-nums}
+.cp-totals {display:grid;grid-template-columns:repeat(auto-fit,minmax(142px,1fr));gap:10px;margin:20px 0}
+.cp-totals div {background:var(--bg);padding:16px;border-radius:12px}
+.cp-totals strong {font-size:22px}
+#cp-metrics progress {width:76px;display:block;margin-top:6px;accent-color:var(--accent)}
+#cp-metrics details {margin:18px 0}
+#cp-metrics summary {cursor:pointer}
+#cp-metrics td {min-width:75px}
+#cp-value {font-family:monospace}
+@media(max-width:1220px) {.bar {flex-wrap:wrap;gap:9px;padding-block:13px} nav {order:3;width:100%}}
 nav button,.plain,.link {border-color:transparent; background:transparent; color:var(--muted)}
 nav button.selected {background:var(--soft); color:var(--accent)}
 #service {margin-left:auto}

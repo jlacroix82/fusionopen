@@ -695,6 +695,9 @@ def main(argv=None):
     registry.commands(sub)
     from . import onboarding
     onboarding.commands(sub)
+    from . import companion, insights
+    companion.commands(sub)
+    insights.commands(sub)
     studio_commands(sub)
     evidence_commands(sub)
     from . import quality

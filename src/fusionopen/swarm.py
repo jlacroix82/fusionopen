@@ -206,17 +206,7 @@ def interrupt(con, rid):
 
 
 def meter(con, rid, elapsed, usage):
-    usage = usage if isinstance(usage, dict) else {}
-
-    def valid(value):
-        return value if type(value) is int and 0 <= value <= 10**12 else None
-
-    incoming = valid(usage.get("prompt_tokens", usage.get("input_tokens")))
-    outgoing = valid(usage.get("completion_tokens", usage.get("output_tokens")))
-    detail = usage.get("prompt_tokens_details", usage.get("input_tokens_details"))
-    cached = valid(detail.get("cached_tokens")) if isinstance(detail, dict) else None
-    if incoming is None or (cached is not None and cached > incoming):
-        cached = None
+    incoming, cached, outgoing, _ = ledger.token_counts(usage)
     con.execute("insert into studio_meter values(?,?,?,?,?)",
                 (rid, round(elapsed * 1000), incoming, cached, outgoing))
 

@@ -18,6 +18,7 @@
       <button data-page="network">Network</button>
       <button data-page="evidence">Evidence</button>
       <button data-page="briefing">Briefing</button>
+      <button data-page="companion">Companion</button>
       <button data-page="history">Activity</button>
     </nav>
     <span id="service" class="pill">Connecting</span>
@@ -296,12 +297,86 @@
       <small>Downloads are verified against the stored SHA-256. Treat worker output as untrusted.</small>
     </section>
   </div>
+  <div id="companion" class="page" hidden>
+    <div class="section-head">
+      <div><h1>Companion</h1><p>Manage access, measure model performance and reuse specialists for one project.</p></div>
+      <div class="line"><select id="cp-project" aria-label="Companion project"></select><button id="cp-reload">Refresh</button></div>
+    </div>
+    <div id="cp-nav" class="line" role="group" aria-label="Companion tools">
+      <button data-cp="access" aria-pressed="true">Access &amp; sharing</button>
+      <button data-cp="models" aria-pressed="false">Model usage</button>
+      <button data-cp="specialists" aria-pressed="false">Specialists</button>
+    </div>
+    <p id="cp-status" role="status"></p>
+    <div id="cp-access" hidden>
+      <div class="columns"><div>
+        <section><h2>Connected clients</h2><p>Each key is limited to the selected project. Revoking a key also ends its browser session.</p>
+          <div id="cp-keys"></div></section>
+        <section><h2>Private captures</h2><p>Share selected evidence with clients granted capture access. Cherry receives titles and metadata only.</p>
+          <form id="cp-publish"><label>Evidence<select name="artifact" required></select></label>
+            <label>Display title<input name="title" required maxlength="100" placeholder="Breakwater · morning replay"></label>
+            <div class="actions"><button class="primary">Share with authorized clients</button></div></form>
+          <div id="cp-library"></div>
+          <small>Import evidence using <code>fo artifact add PROJECT FILE --kind evidence</code>. Choose PNG or MP4 up to 1 GiB.</small>
+        </section>
+      </div><aside>
+        <section><h2>Grant access</h2><form id="cp-issue">
+          <label>Client<select name="client"><option value="browser">Browser · phone or tablet</option><option value="mcp">Cherry Studio · read-only MCP</option></select></label>
+          <label>Device label<input name="label" required maxlength="64" placeholder="My tablet"></label>
+          <label>Expires in<select name="hours"><option value="1">1 hour</option><option value="24" selected>24 hours</option><option value="168">7 days</option><option value="720">30 days</option></select></label>
+          <label><input type="checkbox" checked disabled> Project progress</label>
+          <label><input type="checkbox" name="scopes" value="usage"> Model names and measurements</label>
+          <label><input type="checkbox" name="scopes" value="media"> <span id="cp-media-label">View shared captures</span></label>
+          <label id="cp-review"><input type="checkbox" name="scopes" value="review"> Read and decide completed handoffs</label>
+          <small>No execution, project files, machine controls or merges. Only grant reviews to the person responsible for accepting results.</small>
+          <div class="actions"><button class="primary">Create access key</button></div>
+        </form></section>
+        <section><h2>Connection guide</h2>
+          <p>Install the Python wheel with the companion extra. Start the separate service on the coordinator.</p>
+          <pre>fo companion serve</pre>
+          <small>Local browser at http://127.0.0.1:8776/ · Cherry Streamable HTTP at /mcp. For a phone, bind a private address with HTTPS as described in COMPANION.md. Keep the owner dashboard local.</small>
+        </section>
+      </aside></div>
+      <section><h2>Access history</h2><div id="cp-log"></div></section>
+    </div>
+    <section id="cp-models" hidden>
+      <div class="between"><h2>Model performance</h2><select id="cp-period" aria-label="Usage period"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option></select></div>
+      <div id="cp-metrics"></div>
+      <small>Calls are measured worker attempts. A successful response can still fail review. Output rate uses elapsed call time. Missing counts stay blank. Studio integrations credit the reviewing route separately from merged winners.</small>
+    </section>
+    <div id="cp-specialists" class="columns" hidden>
+      <section><h2>Saved specialists</h2><p>Each profile keeps its instructions, worker and project permissions. Submissions use the regular queue and pool limits.</p><div id="cp-roster"></div></section>
+      <section><h2>New specialist</h2><form id="cp-add">
+        <label>Name<input name="name" maxlength="64" required placeholder="Frame time analyst"></label>
+        <label>Mode<select name="kind"><option value="ask">Advice · read-only request</option><option value="code">Edit · isolated Git worktree</option></select></label>
+        <label>Worker<select name="worker" required></select></label>
+        <label>Standing instructions<textarea name="instructions" maxlength="2000" required rows="5" placeholder="Compare matched frame times. Flag missing evidence."></textarea></label>
+        <small>Use a loopback API worker for local-only advice. A CLI controls its own tools and model connection. Code follows the project’s merge policy.</small>
+        <div class="actions"><button class="primary">Save specialist</button></div>
+      </form></section>
+    </div>
+  </div>
   <div id="history" class="page" hidden>
     <div class="section-head"><div><h1>Activity</h1><p>Inspect saved runs, evidence and coordinator events.</p></div></div>
     <section><h2>Recent runs</h2><div id="runs"></div></section>
     <section><h2>Audit log</h2><div id="audit"></div></section>
   </div>
 </main>
+<dialog id="cp-secret" aria-labelledby="cp-secret-heading">
+  <h2 id="cp-secret-heading">Save this key now</h2>
+  <p id="cp-instructions"></p>
+  <label>Private access key<input id="cp-value" readonly type="password" autocomplete="off"></label>
+  <small>This is the only time this key is shown. Keep it out of chat, logs and shared configuration files.</small>
+  <div class="actions"><button id="cp-copy" class="primary">Copy key</button><button id="cp-reveal">Reveal</button><button data-close>Done</button></div>
+</dialog>
+<dialog id="cp-ask" aria-labelledby="cp-heading">
+  <form id="cp-queue"><h2 id="cp-heading"></h2><p id="cp-route"></p>
+    <label>Task<textarea name="task" rows="5" maxlength="8000" required></textarea></label>
+    <label>Priority lane<select name="lane"><option value="interactive">Interactive</option><option value="batch">Batch</option></select></label>
+    <small id="cp-failure" role="alert"></small>
+    <div class="actions"><button class="primary">Submit to queue</button><button type="button" data-close>Cancel</button></div>
+  </form>
+</dialog>
 <dialog id="handoff-editor"><form id="handoff-form">
   <div class="between"><h2>New handoff</h2><button type="button" data-close>Close</button></div>
   <label>Project<select name="project" required></select></label>
@@ -421,5 +496,6 @@
 <dialog id="details"><div class="between"><h2 id="detail-title"></h2><button data-close>Close</button></div><div id="detail-body"></div></dialog>
 <script>const TOKEN="__TOKEN__";</script>
 <script src="/dashboard.js"></script>
+<script src="/companion_owner.js"></script>
 </body>
 </html>

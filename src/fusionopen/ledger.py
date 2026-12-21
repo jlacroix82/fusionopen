@@ -237,6 +237,32 @@ create table if not exists gpu_runs (
 );
 create unique index if not exists one_gpu_run on gpu_runs(station) where state in ('queued','running');
 create index if not exists gpu_by_board on gpu_runs(board,created);
+create index if not exists attempt_window on attempts(finished);
+create index if not exists attempt_run on attempts(run_id);
+create table if not exists attempt_usage (
+  attempt integer primary key, model text, provider text, input_tokens integer, cached_tokens integer,
+  output_tokens integer, total_tokens integer
+);
+create table if not exists specialists (
+  id text primary key, project text not null, name text not null collate nocase, worker text not null,
+  kind text not null, instructions text not null, scope text not null, unique(project,name)
+);
+create table if not exists companion_keys (
+  id text primary key, project text not null, binding text not null, label text not null, client text not null,
+  scopes text not null, digest text not null unique, created integer not null, expires integer not null,
+  revoked integer
+);
+create table if not exists companion_sessions (
+  digest text primary key, grant_id text not null, expires integer not null
+);
+create table if not exists companion_media (
+  id text primary key, project text not null, artifact text unique not null, title text not null,
+  mime text not null, digest text not null, created real not null
+);
+create table if not exists companion_log (
+  seq integer primary key, project text not null, subject text not null, action text not null,
+  target text, created real not null
+);
 """
 
 
@@ -273,12 +299,38 @@ def update_run(rid: str, **fields) -> None:
                     "(select 1 from jobs where id = ? and state = 'retired')", (*fields.values(), rid, rid))
 
 
+def token_counts(usage):
+    usage = usage if isinstance(usage, dict) else {}
+
+    def valid(value):
+        return value if type(value) is int and 0 <= value <= 10**12 else None
+
+    incoming = valid(usage.get("prompt_tokens", usage.get("input_tokens")))
+    outgoing = valid(usage.get("completion_tokens", usage.get("output_tokens")))
+    detail = usage.get("prompt_tokens_details", usage.get("input_tokens_details"))
+    cached = valid(detail.get("cached_tokens")) if isinstance(detail, dict) else None
+    if incoming is None or (cached is not None and cached > incoming):
+        cached = None
+    total = valid(usage.get("total_tokens"))
+    if total is None and incoming is not None and outgoing is not None:
+        total = valid(incoming + outgoing)
+    return incoming, cached, outgoing, total
+
+
 def add_attempt(rid: str, worker: str, role: str, ok: bool, rate_limited: bool,
-                verdict: str | None, output: str, started: float) -> None:
+                verdict: str | None, output: str, started: float, *, route=None, usage=None) -> None:
     with db() as con:
-        con.execute("insert into attempts (run_id, worker, role, ok, rate_limited, verdict, output, started, finished)"
-                    " values (?,?,?,?,?,?,?,?,?)",
-                    (rid, worker, role, int(ok), int(rate_limited), verdict, output[-20000:], started, time.time()))
+        cur = con.execute("""insert into attempts
+            (run_id, worker, role, ok, rate_limited, verdict, output, started, finished)
+            values (?,?,?,?,?,?,?,?,?)""",
+            (rid, worker, role, int(ok), int(rate_limited), verdict, output[-20000:], started, time.time()))
+        if route is not None:
+            counts = token_counts(usage)
+            con.execute("insert into attempt_usage values(?,?,?,?,?,?,?)",
+                        (cur.lastrowid, route.model, route.provider or route.preset, *counts))
+            if counts[-1] is not None:
+                con.execute("update dispatch set tokens=coalesce(tokens,0)+?, calls=calls+1 where job=?",
+                            (counts[-1], rid))
 
 
 def get_run(rid: str) -> dict | None:

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>FusionOpen · Coordinator</title>
 <link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/inference.css">
 </head>
 <body>
 <header>
@@ -305,6 +306,7 @@
     <div id="cp-nav" class="line" role="group" aria-label="Companion tools">
       <button data-cp="access" aria-pressed="true">Access &amp; sharing</button>
       <button data-cp="models" aria-pressed="false">Model usage</button>
+      <button data-cp="inference" aria-pressed="false">Inference</button>
       <button data-cp="specialists" aria-pressed="false">Specialists</button>
     </div>
     <p id="cp-status" role="status"></p>
@@ -338,6 +340,27 @@
         </section>
       </aside></div>
       <section><h2>Access history</h2><div id="cp-log"></div></section>
+    </div>
+    <div id="cp-inference" hidden>
+      <section>
+        <h2>Preview a text workload</h2>
+        <p>Compare the current policy with a different scenario. This preview has no effect on dispatch, permissions or spending.</p>
+        <form id="forecast-form">
+          <label>Policy<select name="policy">
+            <option value="local-only">Local only</option><option value="local-preferred">Local preferred</option>
+            <option value="performance">Performance</option><option value="economy">Economy</option>
+          </select></label>
+          <label>Lane<select name="lane"><option value="batch">Batch</option><option value="interactive">Interactive</option></select></label>
+          <label>Requests<input type="number" min="1" max="4096" name="requests" required></label>
+          <label>Input tokens each<input type="number" min="1" max="10000000" name="input_tokens" required></label>
+          <label>Output tokens each<input type="number" min="1" max="10000000" name="output_tokens" required></label>
+          <label>Deadline in seconds<input type="number" min="1" max="86400" name="deadline" required></label>
+          <label>Exact model (optional)<input name="model" maxlength="120" placeholder="All eligible models"></label>
+          <button class="primary">Preview</button>
+        </form>
+        <small>Refresh reloads the saved plan. Use fo inference configure on the coordinator to change defaults and sharing.</small>
+      </section>
+      <div id="forecast-result"></div>
     </div>
     <section id="cp-models" hidden>
       <div class="between"><h2>Model performance</h2><select id="cp-period" aria-label="Usage period"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option></select></div>
@@ -496,6 +519,7 @@
 <dialog id="details"><div class="between"><h2 id="detail-title"></h2><button data-close>Close</button></div><div id="detail-body"></div></dialog>
 <script>const TOKEN="__TOKEN__";</script>
 <script src="/dashboard.js"></script>
+<script src="/inference.js"></script>
 <script src="/companion_owner.js"></script>
 </body>
 </html>

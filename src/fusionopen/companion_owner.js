@@ -66,6 +66,23 @@ function cpSpecialists(rows) {
     '<p>Save a profile to reuse instructions without an automatic model switch.</p>';
 }
 
+function cpInference(info) {
+  const controls=$("#forecast-form").elements;
+  for (const [key,value] of Object.entries({...info.workload,policy:info.policy})) controls.namedItem(key).value=value;
+  $("#forecast-result").innerHTML=inferencePanel(info);
+}
+$("#forecast-form").onsubmit=async e=>{
+  e.preventDefault();
+  const seq=++cpPending, project=cpSelector.value;
+  const params=Object.fromEntries(new FormData(e.target));
+  for (const key of ["requests","input_tokens","output_tokens","deadline"]) params[key]=Number(params[key]);
+  $("#forecast-result").textContent="Calculating…";
+  try {
+    const result=await cpCall("inference",params);
+    if (seq===cpPending && project===cpSelector.value) cpInference(result);
+  } catch(error) { if (seq===cpPending) $("#forecast-result").textContent=error.message; }
+};
+
 async function loadCompanion() {
   if (!data) return;
   syncCompanion();
@@ -79,7 +96,7 @@ async function loadCompanion() {
   try {
     const result=await cpCall(cpTab,cpTab==="models"?{hours:Number($("#cp-period").value)}:{});
     if (seq!==cpPending || project!==cpSelector.value) return;
-    ({access:cpAccess,models:cpModels,specialists:cpSpecialists})[cpTab](result);
+    ({access:cpAccess,models:cpModels,inference:cpInference,specialists:cpSpecialists})[cpTab](result);
     $("#cp-"+cpTab).hidden=false;
     $("#cp-status").textContent="";
   } catch(error) { $("#cp-status").textContent=error.message; }

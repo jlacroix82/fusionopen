@@ -84,6 +84,8 @@ def application(origin):
 
     def static(request):
         name, mime = {"/": ("companion.html", "text/html"),
+                      "/inference.css": ("inference.css", "text/css"),
+                      "/inference.js": ("inference.js", "text/javascript"),
                       "/companion.css": ("companion.css", "text/css"),
                       "/companion.js": ("companion.js", "text/javascript")}[request.url.path]
         return Response(resources.files("fusionopen").joinpath(name).read_bytes(), media_type=mime)
@@ -130,6 +132,7 @@ def application(origin):
         return _error(401 if isinstance(exc, PermissionError) else 400)
 
     web = Starlette(routes=[Route("/", static), Route("/companion.css", static), Route("/companion.js", static),
+                            Route("/inference.js", static), Route("/inference.css", static),
                             Route("/login", login, methods=["POST"]), Route("/logout", logout, methods=["POST"]),
                             Route("/report/{hours:int}", report), Route("/media/{media}", media),
                             Route("/decision", decision, methods=["POST"])],

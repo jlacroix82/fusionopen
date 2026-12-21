@@ -18,12 +18,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch(provider, path, *, body=None, timeout=5, metrics=False):
+def endpoint(provider):
     url = urllib.parse.urlsplit(provider["base_url"])
     if (url.scheme not in ("http", "https") or url.username is not None or url.password is not None
             or url.query or url.fragment or not url.hostname
             or not ipaddress.ip_address(url.hostname).is_loopback):
         raise ValueError("expected a loopback IP address")
+    return url
+
+
+def fetch(provider, path, *, body=None, timeout=5, metrics=False):
+    url = endpoint(provider)
     base = urllib.parse.urlunsplit((url.scheme, url.netloc, "" if metrics else url.path.rstrip("/"), "", ""))
     headers = {"Content-Type": "application/json"}
     if provider.get("api_key_file") or provider.get("api_key_env"):
@@ -68,14 +73,18 @@ def sample(name, worker, *, metrics=False):
         raise ValueError("configure the cluster with a positive signal TTL first")
     provider = cfg.providers[w.provider]
     observed = time.time()
+    sample_data = None
     try:
         data = fetch(provider, "/models")
         if not any(model["id"] == w.model for model in data["data"]):
             raise ValueError("model missing")
         capacity = pool["capacity"]
         if metrics:
-            capacity = headroom(fetch(provider, "/metrics", metrics=True), capacity)
+            from . import inference, telemetry
+            raw = fetch(provider, "/metrics", metrics=True)
+            capacity = headroom(raw, capacity)
+            sample_data = (inference.identity(cfg, w), telemetry.parse(raw))
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         capacity = 0
-    cluster.report(name, capacity, observed=observed)
+    cluster.report(name, capacity, observed=observed, sample=sample_data)
     return capacity

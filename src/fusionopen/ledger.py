@@ -111,6 +111,20 @@ create table if not exists cluster_limits (
 create table if not exists cluster_reports (
   name text primary key, available integer not null, observed real not null
 );
+create table if not exists inference_signals (
+  pool text primary key, engine text not null, observed real not null, counters text not null, metrics text not null
+);
+create table if not exists inference_settings (
+  project text primary key, binding text not null, settings text not null
+);
+create table if not exists inference_replays (
+  project text primary key, binding text not null, worker text not null, route text not null,
+  recorded real not null, summary text not null
+);
+create table if not exists inference_calls (
+  attempt integer primary key, binding text not null, route text not null
+);
+create index if not exists inference_history on inference_calls(binding,route,attempt);
 create table if not exists dispatch (
   job text primary key, lane text not null, shared integer not null,
   claimed real, verified integer default 0, tokens integer, calls integer default 0
@@ -318,7 +332,7 @@ def token_counts(usage):
 
 
 def add_attempt(rid: str, worker: str, role: str, ok: bool, rate_limited: bool,
-                verdict: str | None, output: str, started: float, *, route=None, usage=None) -> None:
+                verdict: str | None, output: str, started: float, *, route=None, usage=None, cfg=None) -> None:
     with db() as con:
         cur = con.execute("""insert into attempts
             (run_id, worker, role, ok, rate_limited, verdict, output, started, finished)
@@ -328,6 +342,13 @@ def add_attempt(rid: str, worker: str, role: str, ok: bool, rate_limited: bool,
             counts = token_counts(usage)
             con.execute("insert into attempt_usage values(?,?,?,?,?,?,?)",
                         (cur.lastrowid, route.model, route.provider or route.preset, *counts))
+            if cfg is not None and route.type == "api":
+                from .inference import binding, identity
+                row = con.execute("select project from runs where id=?", (rid,)).fetchone()
+                project = cfg.projects.get(row["project"]) if row else None
+                if project:
+                    con.execute("insert into inference_calls values(?,?,?)",
+                                (cur.lastrowid, binding(project), identity(cfg, route)))
             if counts[-1] is not None:
                 con.execute("update dispatch set tokens=coalesce(tokens,0)+?, calls=calls+1 where job=?",
                             (counts[-1], rid))

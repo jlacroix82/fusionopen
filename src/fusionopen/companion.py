@@ -224,6 +224,14 @@ def decide(sid, request, version, action):
     return {"state": state}
 
 
+def _usage(db, project, hours):
+    from . import inference
+    data = insights.usage(db, project, hours)
+    if plan := inference.companion_report(db, project):
+        data["inference"] = plan
+    return data
+
+
 def read(sid, hours=24):
     with ledger.db() as db:
         db.execute("begin")
@@ -231,7 +239,7 @@ def read(sid, hours=24):
         project = g["project"]
         out = _overview(db, project) | {"scopes": g["scopes"]}
         if "usage" in g["scopes"]:
-            out["usage"] = insights.usage(db, project, hours)
+            out["usage"] = _usage(db, project, hours)
         if "media" in g["scopes"]:
             out["media"] = _catalog(db, project)
         if "review" in g["scopes"]:
@@ -246,7 +254,7 @@ def mcp_report(token, kind, hours=24):
         g = authorize(db, token, MCP, need=None if kind == "status" else kind)
         project = g["project"]
         if kind == "usage":
-            return insights.usage(db, project, hours)
+            return _usage(db, project, hours)
         if kind == "media":
             return dict(project=project, captures=_catalog(db, project))
         if kind == "status":

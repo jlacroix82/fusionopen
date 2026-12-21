@@ -217,6 +217,17 @@ def propose_experiment(experiment: str, build: int, hypothesis: str, change: str
 
 
 @server.tool()
+def inference_plan(project: str, lane: str | None = None, requests: int | None = None,
+                   input_tokens: int | None = None, output_tokens: int | None = None,
+                   deadline: int | None = None, model: str | None = None) -> dict:
+    """Predict a text workload from local records. Advisory only. Never submit, call a model or change policy."""
+    from . import inference
+    params = dict(lane=lane, requests=requests, input_tokens=input_tokens,
+                  output_tokens=output_tokens, deadline=deadline, model=model)
+    return inference.plan(project, **{k: v for k, v in params.items() if v is not None})
+
+
+@server.tool()
 def cluster_status() -> dict:
     """Read shared slots, signal freshness, interactive and batch queues and last-hour verification counts."""
     return cluster.status()

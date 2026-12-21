@@ -6,7 +6,7 @@ import re
 import time
 import uuid
 
-from . import ledger
+from . import ledger, onboarding
 
 ROLES = ("compute", "sense", "act", "store", "interface")
 KINDS = ("computer", "server", "accelerator", "phone", "tablet", "sbc", "microcontroller",
@@ -176,8 +176,10 @@ with catalog as (
  select id,name,null,'[]',null,revision,kind,roles,location,features,notes,access,limits
  from device_registry where access='mapped'
 )
-select c.*,s.received,s.source,s.sample,h.station,h.data is not null as hardware_shared
+select c.*,s.received,s.source,s.sample,h.station,h.data is not null as hardware_shared,
+       e.sleeping,e.next_wake,e.benchmark,e.measured
 from catalog c left join device_signals s on s.device=c.id left join hardware_profiles h on h.device=c.id
+left join edge_profiles e on e.device=c.id
 where (?='' or instr(c.roles,?)>0) and (?='' or c.kind=?)
 and (?='' or instr(lower(c.name||' '||c.location||' '||c.kind||' '||c.roles||' '||c.features||' '||
     coalesce(c.project,'')||' '||c.capabilities||' '||c.id),lower(?))>0)
@@ -188,13 +190,15 @@ def _entry(row):
     from .team import LEASE_SECONDS
     entry = dict(row)
     entry["signal"] = _signal(row)
-    for key in ("source", "received", "sample"):
+    entry["edge"] = onboarding.summary(row)
+    for key in ("source", "received", "sample", "sleeping", "next_wake", "benchmark", "measured"):
         del entry[key]
     for key in ("roles", "features", "capabilities", "limits"):
         entry[key] = json.loads(entry[key])
     entry["paired"] = row["project"] is not None
     entry["hardware_shared"] = bool(row["hardware_shared"])
-    entry["online"] = row["last_seen"] is not None and 0 <= time.time() - row["last_seen"] < LEASE_SECONDS
+    entry["online"] = (not row["sleeping"] and row["last_seen"] is not None
+                       and 0 <= time.time() - row["last_seen"] < LEASE_SECONDS)
     entry["restriction"] = _reason(row["access"], entry["roles"], entry["limits"], entry["signal"],
                                    "probe" if row["access"] == "probe" else "work")
     return entry
@@ -220,7 +224,7 @@ def public_page(role, kind, offset, limit):
     # No free-text search here. Even a hit count could disclose private locations.
     page = listing(role, kind, offset, limit)
     fields = ("id", "name", "kind", "roles", "features", "paired", "project", "capabilities",
-              "access", "restriction", "online", "hardware_shared")
+              "access", "restriction", "online", "hardware_shared", "edge")
     devices = [{key: d[key] for key in fields} for d in page["devices"]]
     return page | dict(devices=devices, advisory=True)
 

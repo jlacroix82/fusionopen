@@ -6,7 +6,7 @@ import re
 import shlex
 import time
 
-from . import config, hardware, ledger, registry
+from . import config, edge, hardware, ledger, onboarding, registry
 
 LABEL = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,119}")
@@ -48,6 +48,9 @@ def get(db, subject, *, device=False):
     row = db.execute(query, (subject,)).fetchone()
     data = json.loads(row[0]) if row else (spec() if device else requirements())
     if device:
+        portable = db.execute("select * from edge_profiles where device=?", (subject,)).fetchone()
+        if portable:
+            data["edge"] = onboarding.summary(portable)
         profile = db.execute("select station,data from hardware_profiles where device=?", (subject,)).fetchone()
         if profile:
             data.update(hardware=json.loads(profile["data"]), station=profile["station"])
@@ -114,6 +117,8 @@ def exclusion(device, need, capability):
     offered = device["spec"]
     if capability not in device["capabilities"]:
         return "capability not approved"
+    if capability in edge.TASKS[1:] and "edge" not in offered:
+        return "requires a portable worker"
     if offered["pool"] != need["pool"] and not (capability == "probe" and not need["pool"]):
         return "pool mismatch"
     if need["model"] and need["model"] not in offered["models"]:
@@ -134,6 +139,15 @@ def room(db, need):
 def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb=0,
             share_hardware=False, share_vitals=False):
     """Return one next question. No credentials, discovery, commands executed or approvals."""
+    if role == "edge" and not device_id:
+        projects = list(config.load().projects)
+        if project and project not in projects:
+            raise ValueError("choose a registered project")
+        return {"ask": "Which project should the portable worker join?" if not project else
+                       "Start with a connection test or include text and frame analysis?",
+                "projects": projects, "offers": edge.TASKS,
+                "next": "Use Network → Pair lightweight worker to download the script and create a single-use QR. "
+                        "Keep the invitation and separate approval code out of chat."}
     if role in registry.ROLES:
         return {"ask": "Open Network → Map device. What type of device is it and which roles fit?",
                 "types": registry.KINDS, "roles": registry.ROLES, "access": "map only",
@@ -142,10 +156,10 @@ def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb
     projects = list(config.load().projects)
     if not project:
         return {"ask": "Map a device or pair a worker for a project?",
-                "map_roles": registry.ROLES, "projects": projects}
+                "map_roles": registry.ROLES, "projects": projects, "portable_role": "edge"}
     if project not in projects:
         raise ValueError("choose a registered project")
-    roles = {"probe": "Test a connection", "check": "Test a matching local commit",
+    roles = {"edge": "Pair a lightweight worker", "probe": "Test a connection", "check": "Test a matching local commit",
              "sync-check": "Receive a Git snapshot and run the local test command",
              "hermes": "Review a brief through the worker's Hermes CLI"}
     if not role:
@@ -159,12 +173,18 @@ def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb
         with ledger.db() as db:
             row = db.execute("select state,capabilities,created,last_seen,verified from devices where id=? and project=?",
                              (device_id, project)).fetchone()
+            portable = db.execute("select * from edge_profiles where device=?", (device_id,)).fetchone()
         if not row or row["state"] == "revoked" or (row["state"] == "pending" and time.time()-row["created"] >= 600):
             return {"ask": "Start a fresh pairing with an unused profile name."}
+        if role == "edge" and portable:
+            role = "probe"
         if role not in json.loads(row["capabilities"]):
             raise ValueError("device does not offer that role")
         if row["state"] == "pending":
             return {"ask": "Check the device ID and capabilities in Inbox. Enter its code there within ten minutes. Keep the code out of chat."}
+        if portable:
+            return {"ask": "Run python fo-edge.py run on the device to check for one approved task.",
+                    "edge": onboarding.summary(portable), "verified": bool(row["verified"])}
         if not row["last_seen"] or time.time()-row["last_seen"] >= 90:
             return {"ask": "Resume fo runner on the paired device with the same profile."}
         with ledger.db() as db:

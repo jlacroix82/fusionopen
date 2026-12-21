@@ -100,15 +100,9 @@ def _run(cfg: Config, rid: str, name: str, prompt: str, workdir: Path | None, ro
     if res.rate_limited:
         ledger.cool_down(name, COOLDOWN_SECONDS, res.output[-300:])
         audit.log("cooldown", run_id=rid, worker=name)
-    ledger.add_attempt(rid, name, role, res.ok, res.rate_limited, None if res.ok else "error", res.output, t0)
     usage = res.meta.get("usage")
-    if isinstance(usage, dict):
-        n = usage.get("total_tokens")
-        if n is None and all(type(usage.get(k)) is int for k in ("input_tokens", "output_tokens")):
-            n = usage["input_tokens"] + usage["output_tokens"]
-        if type(n) is int and 0 <= n <= 10**12:
-            with ledger.db(write=True) as con:
-                con.execute("update dispatch set tokens=coalesce(tokens,0)+?, calls=calls+1 where job=?", (n, rid))
+    ledger.add_attempt(rid, name, role, res.ok, res.rate_limited, None if res.ok else "error", res.output, t0,
+                       route=cfg.workers[name], usage=usage)
     extra = {}
     if res.meta.get("transport") == "acp":
         calls = res.meta.get("tool_calls") or []

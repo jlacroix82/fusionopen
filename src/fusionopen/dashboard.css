@@ -22,7 +22,25 @@ header {background:var(--card); border-bottom:1px solid var(--line)}
 .brand {font-size:19px; letter-spacing:-.7px}
 .logo,.icon {background:var(--soft); color:var(--accent); display:grid; place-items:center; width:34px; height:34px; border-radius:10px; flex:none}
 .logo {background:var(--accent); color:var(--on)}
-nav {gap:3px}
+nav {gap:3px;overflow-x:auto}
+nav button {white-space:nowrap;flex:none}
+#cp-nav {margin-bottom:16px}
+#cp-nav [aria-pressed=true] {background:var(--soft);border-color:var(--accent);color:var(--accent)}
+#companion .between,#companion .section-head {flex-wrap:wrap}
+#companion select,#companion form {max-width:100%}
+#cp-status:not(:empty) {margin:12px 0}
+#cp-roster p {white-space:pre-wrap}
+#cp-keys article,#cp-library article,#cp-roster article {margin:16px 0 0;padding-top:16px;border-top:1px solid var(--line)}
+#cp-metrics {font-variant-numeric:tabular-nums}
+.cp-totals {display:grid;grid-template-columns:repeat(auto-fit,minmax(142px,1fr));gap:10px;margin:20px 0}
+.cp-totals div {background:var(--bg);padding:16px;border-radius:12px}
+.cp-totals strong {font-size:22px}
+#cp-metrics progress {width:76px;display:block;margin-top:6px;accent-color:var(--accent)}
+#cp-metrics details {margin:18px 0}
+#cp-metrics summary {cursor:pointer}
+#cp-metrics td {min-width:75px}
+#cp-value {font-family:monospace}
+@media(max-width:1220px) {.bar {flex-wrap:wrap;gap:9px;padding-block:13px} nav {order:3;width:100%}}
 nav button,.plain,.link {border-color:transparent; background:transparent; color:var(--muted)}
 nav button.selected {background:var(--soft); color:var(--accent)}
 #service {margin-left:auto}
@@ -95,12 +113,23 @@ dialog {margin:auto; width:min(570px,94vw); max-height:90vh}
 #hardware-list article>.between {margin-bottom:10px}
 #hardware-list article>small {margin-top:10px}
 #registry .between {flex-wrap:wrap}
+#edge-editor {width:min(600px,94vw)}
+.edge-step {margin-top:16px; padding-top:14px; border-top:1px solid var(--line)}
+.edge-step>strong {font-size:15px}
+.edge-step .line {margin:10px 0}
+.edge-step label,.edge-step>button,#edge-create {margin-top:10px}
+#edge-qr {display:block; margin:12px auto; max-width:100%; width:310px; image-rendering:pixelated}
+#edge-remaining {text-align:center; font-weight:600; color:var(--accent)}
+#edge-message {font-size:13px; color:var(--accent)}
+#edge-issued .line {justify-content:center}
+.edge-metrics {border-left:3px solid var(--accent); padding:3px 10px; font-size:13px}
+.edge-metrics small {margin-top:2px}
 #registry #device-search {flex-grow:3}
 #device-list {margin:15px 0}
 #device-list article {display:flex; flex-direction:column; gap:9px}
-#device-list .device-top {flex:1}
+#device-list .device-top {min-height:48px}
 #device-list strong {font-size:16px}
-#device-list .device-bottom {border-top:1px solid var(--line); padding-top:10px}
+#device-list .device-bottom {margin-top:auto; border-top:1px solid var(--line); padding-top:10px}
 #device-list .device-bottom small {margin:0; flex:1 1 130px}
 #device-list .pill {background-color:var(--card)}
 #device-list .line {gap:5px}

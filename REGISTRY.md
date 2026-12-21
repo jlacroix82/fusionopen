@@ -5,6 +5,10 @@ automatically, even when offline. Choose **Map device** for a phone, tablet, sma
 computer, gateway, appliance, sensor, NAS or other physical device. Use **Add resource**
 for planning groups, service accounts and logical pools. No network scan runs.
 
+Choose **Pair lightweight worker** to enroll a [portable Python worker](EDGE.md).
+The registry distinguishes a requested sleep from a lost connection and shows
+the last shared benchmark separately from live availability.
+
 ## Map a device in a minute
 
 1. Give it a name, device type and optional location, such as `Home / Office`.
@@ -25,7 +29,7 @@ for planning groups, service accounts and logical pools. No network scan runs.
 
 **Map only** gives no access to projects, files, inference or home controls. Names
 can repeat. A map entry never becomes a worker by matching a name, role or tag.
-There are no mobile clients, home automation commands or automatic mounts in 0.14.
+Native mobile clients, home automation commands and automatic mounts remain outside this release.
 
 ## Allow a computer to help
 
@@ -64,7 +68,7 @@ A probe still receives the released handoff text. Keep test requests free of pri
 On an upgraded worker, install the optional `vitals` extra and opt in for this run.
 
 ```sh
-python -m pip install "fusionopen-0.14.0-py3-none-any.whl[vitals]"
+python -m pip install "fusionopen-0.16.0-py3-none-any.whl[vitals]"
 fo runner --profile example --share-vitals
 ```
 

@@ -12,7 +12,7 @@ import secrets
 import time
 import uuid
 
-from . import artifacts, config, coordinator, fleet, hardware, ledger, registry, worktree
+from . import artifacts, config, coordinator, edge, fleet, hardware, ledger, onboarding, registry, worktree
 
 PAIR_SECONDS = 600
 LEASE_SECONDS = 90
@@ -102,7 +102,7 @@ def brief(project, query="", limit=8):
                     "where project=? order by updated desc limit 10", (project,))]}
 
 
-def enroll(name, project, capabilities, token, spec=None):
+def enroll(name, project, capabilities, token, spec=None, *, invitation=None, benchmark=None):
     """The worker generates and keeps its credential. The owner confirms a separate short code."""
     name = _text(name, 80)
     project = _text(project, 120)
@@ -128,6 +128,9 @@ def enroll(name, project, capabilities, token, spec=None):
                    (did, name, project, json.dumps(tags), digest(token), digest(code), now))
         db.execute("delete from device_specs where device not in (select id from devices)")
         db.execute("delete from hardware_profiles where device not in (select id from devices)")
+        db.execute("delete from edge_profiles where device not in (select id from devices)")
+        if invitation is not None:
+            onboarding.redeem(db, did, project, tags, invitation, benchmark)
         db.execute("insert into device_specs values(?,?)", (did, json.dumps(details)))
         if profile:
             db.execute("insert into hardware_profiles values(?,null,?)", (did, json.dumps(profile)))
@@ -189,6 +192,16 @@ def _expire(db, device=None):
         if turn["state"] == "reserved":
             _transition(db, r, "queued", turn=None)
             status = "expired"
+        elif r["capability"] in edge.TASKS and db.execute(
+                "select 1 from edge_profiles where device=?", (turn["device"],)).fetchone():
+            # Only this worker's fixed, side-effect-free operations can be repeated.
+            attempts = db.execute("""select count(*) from remote_turns where request=?
+                                      and launched is not null""", (r["id"],)).fetchone()[0]
+            if device or attempts >= onboarding.MAX_ATTEMPTS:
+                _transition(db, r, "held", evidence="Portable worker disconnected. Review before retrying.")
+            else:
+                _transition(db, r, "queued", turn=None)
+            status = "expired"
         else:
             _transition(db, r, "uncertain")
             status = "uncertain"
@@ -203,6 +216,7 @@ def revoke(did):
         db.execute("delete from hardware_profiles where device=?", (did,))
         registry.forget(db, did)
         _expire(db, did)
+        db.execute("delete from edge_profiles where device=?", (did,))
         _event(db, d["project"], did, "device.revoked")
 
 
@@ -210,6 +224,8 @@ def _insert(db, *, project, capability, need, criteria, revision, target=None, o
             parent=None, depth=0, key=None, request_hash=None, requirements=None):
     rid, now = _id("request"), time.time()
     spec = fleet.requirements(**(requirements or {}))
+    if capability in edge.TASKS[1:]:
+        edge.analyze(capability, need)
     if spec["return_mb"] or spec["asset"]:
         if capability != "sync-check":
             raise ValueError("file exchange requires sync-check")
@@ -312,6 +328,8 @@ def decide(rid, action, answer="", note_id=None):
                 db.execute("update handoff_specs set spec=? where request=?", (json.dumps(spec), rid))
             note = None
             if note_id:
+                if r["capability"] in edge.TASKS[1:]:
+                    raise ValueError("portable workers do not receive project notes")
                 row = db.execute("""select id,summary,technical,source from project_notes
                     where id=? and project=? and state='published'""", (note_id, r["project"])).fetchone()
                 if not row:
@@ -384,6 +402,11 @@ def _reserve(db, device):
         db.execute("""insert into remote_turns(id,request,device,lease_hash,state,reserved,seen)
             values(?,?,?,?,'reserved',?,?)""", (turn, r["id"], did, digest(lease), now, now))
         _transition(db, r, "reserved", turn=turn)
+        if "edge" in device["spec"]:
+            task = {k: r[k] for k in ("id", "project", "capability", "revision")}
+            if r["capability"] != "probe":
+                task["need"] = r["need"]
+            return {"state": "reserved", "turn": turn, "lease": lease, "task": task}
         task = {k: r[k] for k in ("id", "project", "capability", "need", "criteria", "revision",
                                    "question", "answer", "parent", "depth")}
         task["memory"] = json.loads(r["context"]) if r["context"] else None
@@ -400,6 +423,12 @@ def proof(task, turn):
 
 def _finish(db, d, r, turn, report, receipt):
     outcome = report.get("outcome")
+    if "edge" in d["spec"]:
+        if set(report) != {"outcome", "evidence"} or outcome not in ("done", "failed"):
+            raise ValueError("unexpected portable worker report")
+        if outcome == "done" and r["capability"] != "probe":
+            if report["evidence"] != edge.analyze(r["capability"], r["need"]):
+                raise ValueError("portable worker result differs from the released input")
     evidence = _text(report.get("evidence"), 4000) if report.get("evidence") else None
     if outcome in ("done", "failed") and evidence:
         if outcome == "done" and r["capability"] == "probe":
@@ -438,7 +467,17 @@ def exchange(token, op, *, turn=None, lease=None, report=None, **payload):
         if op in ("poll", "launch") and "vitals" in payload:
             registry.record(db, d["id"], payload["vitals"], "runner")
         _expire(db)
+        if op in ("edge-sleep", "edge-benchmark"):
+            if "edge" not in d["spec"] or _busy(db, d["id"]):
+                raise PermissionError("requires an idle portable worker")
+            if op == "edge-sleep":
+                onboarding.sleep(db, d["id"], payload["seconds"])
+            else:
+                onboarding.publish(db, d["id"], payload["benchmark"])
+            return {"state": "received"}
         if op == "poll":
+            if "edge" in d["spec"]:
+                db.execute("update edge_profiles set sleeping=0,next_wake=null where device=?", (d["id"],))
             return _reserve(db, d)
         if not isinstance(turn, str):
             raise ValueError("missing turn")
@@ -493,19 +532,26 @@ def hardware_plan(project, capability, **requirements):
         now = time.time()
         for did, in db.execute("select id from devices where project=? and state='approved' order by id", (project,)):
             d = _device(db, did)
-            online = bool(d["last_seen"] and 0 <= now - d["last_seen"] < LEASE_SECONDS)
+            sleeping = d["spec"].get("edge", {}).get("sleeping")
+            online = bool(not sleeping and d["last_seen"] and 0 <= now - d["last_seen"] < LEASE_SECONDS)
             busy = _busy(db, did)
             last = db.execute("""select max(h.updated) from handoffs h join remote_turns t on h.turn=t.id
                                  where t.device=? and h.capability=? and h.state='complete' and t.state='done'""",
                               (did, capability)).fetchone()[0]
             reason = fleet.exclusion(d, need, capability) or registry.block(db, did, capability) or (
-                "dispatch paused" if paused else "offline" if not online else "busy" if busy else
+                "dispatch paused" if paused else "sleeping" if sleeping else "offline" if not online else "busy" if busy else
                 "pool full" if not room else "eligible")
             rows.append(dict(id=did, name=d["name"], spec=d["spec"], capabilities=d["capabilities"],
                              online=online, reason=reason, last_accepted=last, verified=bool(d["verified"])))
     eligible = [r for r in rows if r["reason"] == "eligible"]
-    best = max(eligible, key=lambda r: (r["last_accepted"] or 0, r["verified"]), default=None)
+    def rank(row):
+        timings = row["spec"].get("edge", {}).get("microseconds") or {}
+        return row["last_accepted"] or 0, row["verified"], -timings.get(capability, 10_000_001)
+
+    best = max(eligible, key=rank, default=None)
+    deferred = max((r for r in rows if r["reason"] == "sleeping"), key=rank, default=None)
     return dict(project=project, capability=capability, requirements=need, advisory=True,
+                on_wake=deferred["id"] if deferred else None,
                 recommended=best["id"] if best else None, devices=rows)
 
 
@@ -519,7 +565,8 @@ def snapshot():
             d = dict(row)
             d["capabilities"] = json.loads(d["capabilities"])
             d["spec"] = fleet.get(db, d["id"], device=True)
-            d["online"] = bool(d["last_seen"] and now - d["last_seen"] < LEASE_SECONDS)
+            d["online"] = bool(not d["spec"].get("edge", {}).get("sleeping")
+                               and d["last_seen"] and 0 <= now - d["last_seen"] < LEASE_SECONDS)
             usage = db.execute("""select count(launched) as turns,
                 sum(case when launched is not null then coalesce(finished,?)-launched else 0 end) as seconds,
                 max(case when state in ('reserved','running') then request end) as active
@@ -543,6 +590,8 @@ def snapshot():
                                        "pool capacity" if not fleet.room(db, req) else
                                        "matching device" if not matches else
                                        "device policy or fresh status" if not available else
+                                       "next worker wake" if all(d["spec"].get("edge", {}).get("sleeping")
+                                                                 for d in available) else
                                        "free online worker" if not any(d["online"] and not d["active"] for d in available)
                                        else "worker poll")
         return {"devices": devices, "requests": tasks, "recent": recent, "proposals": notes, "pools": fleet.pools(db),

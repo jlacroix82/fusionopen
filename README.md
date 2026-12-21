@@ -14,6 +14,13 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Companion in 0.16.** [Connect a phone or Cherry Studio](COMPANION.md) to
+  one project. Inspect queue activity, see model usage and stream selected private
+  captures. Give a trusted browser permission to decide completed handoffs.
+  Save specialist instructions and queue work from the owner dashboard.
+- **Lightweight workers in 0.15.** [Pair a spare device](EDGE.md) with a one-use QR,
+  measure two small workloads, and schedule one request per wake. The portable
+  Python script runs without a model, Hermes or third-party packages.
 - **Universal device registry in 0.14.** [Map phones, sensors, workstations and storage](REGISTRY.md)
   by location, role and capability. Restrict paired workers and linked GPU stations by
   power, battery, CPU, temperature or connection. Mapping grants no access.
@@ -69,7 +76,7 @@ fo doctor                     # which CLIs are installed, signed in, which keys 
 
 ### Platforms
 
-FusionOpen is pure Python with one dependency (PyYAML), so the same package runs on
+FusionOpen's core uses Python, PyYAML and Segno. The same package runs on
 every OS and chip. CI runs the full test suite on each of these on every push:
 
 | OS | x64 | ARM64 | x86 (32-bit) |
@@ -86,13 +93,14 @@ CLIs come with their own per-platform installers; on Windows, npm-installed CLIs
 executable per platform: `fo-linux-x64`, `fo-linux-arm64`, `fo-windows-x64.exe`,
 `fo-windows-arm64.exe`, `fo-windows-x86.exe`, `fo-macos-arm64`, plus `SHA256SUMS.txt`.
 Download yours, put it on PATH (on Linux and macOS, `chmod +x` it first), and run `fo init`.
-The executable has the dashboard built in. MCP support needs the pip install with `[mcp]`.
+The executable has the owner dashboard built in. Use the Python wheel with
+`[mcp]` for local agents or `[companion]` for the optional remote service.
 
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.14.0-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.14.0-py3-none-any.whl    # Windows
+pip install fusionopen-0.16.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.16.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,

@@ -57,6 +57,7 @@ function page(id) {
   all(".page").forEach(x => x.hidden = x.id !== id);
   if (id==="studio") loadBoard();
   if (id==="network") loadRegistry();
+  if (id==="companion") loadCompanion();
   all("[data-page]").forEach(x => x.classList.toggle("selected", x.dataset.page === id));
   window.scrollTo(0, 0);
 }
@@ -243,7 +244,7 @@ function map(full) {
                   data.queue.paused?"Paused":"Online",data.queue.paused?"warn":"ok");
   const devices = data.team.devices.filter(d=>d.state==="approved" && matches([d.name,d.project,...d.capabilities,describe(d.spec)].join(" "))).map(d=>
     node("pc",d.name,[d.project,...d.capabilities,describe(d.spec),d.verified?"Probe verified":"Awaiting probe"].filter(Boolean).join(" · "),
-         !d.online?"Offline":d.active?"Working":"Online",!d.online?"":d.active?"live":"ok")).join("");
+         workerState(d),!d.online?"":d.active?"live":"ok")).join("");
   const stations=data.desktops.filter(d=>matches(d.name+" "+d.project+" NOCA desktop")).map(d=>desktopCard(d,full)).join("");
   const gpus=data.gpus.filter(d=>matches([d.name,d.source,"GPU",d.benchmark?.device,d.replay].join(" "))).map(d=>gpuCard(d,full)).join("");
   const content = workers+projects+(devices?'<h3>Paired devices</h3>'+devices:"")+
@@ -268,7 +269,7 @@ function machineCards() {
     const replay=g?row("Replay",[g.project,g.source==="noca"?"NOCA":"Engine",g.state,
       g.benchmark?"p95 "+(g.benchmark.p95/1000).toFixed(2)+" ms":"Unmeasured"].join(" · ")):"";
     return '<article><div class="between"><strong>'+esc(d.name)+'</strong>'+
-      badge(d.online?(d.active?"Working":"Online"):"Offline",d.online?"ok":"")+'</div>'+
+      badge(workerState(d),d.online?"ok":"")+'</div>'+
       hardware+row("Approved",d.project+" · "+d.capabilities.join(", "))+replay+
       (h?'<small>Observed '+esc(new Date(h.observed*1000).toLocaleString())+'</small>':"")+'</article>';
   }).join("");
@@ -290,10 +291,113 @@ function reading(values, rule=false) {
   if(values.network) tags.push(values.network==="wifi"?"Wi-Fi":catalogLabel(values.network));
   return tags.join(" · ");
 }
+const edgeDialog=$("#edge-editor"), edgeForm=$("#edge-options");
+let invitation=null, inviteTimer, inviteSerial=0;
+function workerState(d) {
+  if(d.edge?.sleeping||d.spec?.edge?.sleeping) return "Sleeping";
+  return d.online?(d.active?"Working":"Online"):"Offline";
+}
+function edgeMetrics(edge) {
+  if(!edge) return "";
+  const us=edge.microseconds, next=edge.next_wake;
+  const wake=next?(next*1000<Date.now()?"Wake overdue":"Next wake · "+new Date(next*1000).toLocaleString()):
+             edge.sleeping?"Waiting for next wake":"";
+  return '<div class="edge-metrics"><b>Lightweight worker</b>'+
+    '<small>'+esc(us?"Text "+us["edge-text"]+" μs · Frames "+us["edge-frames"]+" μs":"Benchmark not shared")+'</small>'+
+    (us?'<small>Self-reported · '+esc(new Date(edge.measured*1000).toLocaleDateString())+'</small>':"")+
+    (wake?'<small>'+esc(wake)+'</small>':"")+'</div>';
+}
+function saveLocal(file,blob) {
+  const url=URL.createObjectURL(blob), link=document.createElement("a");
+  link.href=url; link.download=file; link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+$("#edge-download").onclick=async ()=>{
+  try {
+    const res=await fetch("/api/edge/worker",{method:"POST",headers:{"x-fusionopen-token":TOKEN,"content-type":"application/json"},body:"{}"});
+    if(!res.ok) throw new Error("Worker download failed. Refresh and try again.");
+    saveLocal("fo-edge.py",await res.blob());
+  } catch(e) { $("#edge-message").textContent=e.message; }
+};
+function clearInvitation() {
+  ++inviteSerial;
+  clearTimeout(inviteTimer);
+  const prior=invitation;
+  invitation=null;
+  $("#edge-qr").removeAttribute("src");
+  $("#edge-issued").hidden=true;
+  edgeForm.hidden=false;
+  return prior;
+}
+async function cancelInvitation() {
+  const prev=clearInvitation();
+  if(!prev) return;
+  try {
+    const result=await api("edge/cancel",{id:prev.id});
+    if(edgeDialog.open && !invitation) $("#edge-message").textContent=result.cancelled?"Invitation cancelled.":"Invitation used or expired. Check Inbox.";
+  } catch {
+    flash("Cancellation could not be confirmed. Check pending devices before approving.");
+  }
+}
+async function watchInvite(item) {
+  if(invitation!==item) return;
+  try {
+    const {remaining}=await api("edge/status",{id:item.id});
+    if(invitation!==item) return;
+    if(!remaining) {
+      clearInvitation();
+      edgeDialog.close();
+      page("team");
+      flash("Invitation used or expired. Check the device ID before approving.");
+      await refresh();
+      return;
+    }
+    $("#edge-remaining").textContent="Valid for "+Math.floor(remaining/60)+"m "+remaining%60+"s · Single use";
+  } catch {
+    if(invitation!==item) return;
+    $("#edge-remaining").textContent="Checking invitation status…";
+  }
+  inviteTimer=setTimeout(()=>watchInvite(item),3000);
+}
+$("#edge-open").onclick=()=>{
+  edgeForm.reset();
+  firstProject($("#edge-project"));
+  $("#edge-create").disabled=!data.endpoint||!data.projects.length;
+  $("#edge-message").textContent=!data.endpoint?"Start the private relay to pair a device.":!data.projects.length?"Register a project to issue invitations.":"";
+  edgeDialog.showModal();
+};
+edgeDialog.onclose=cancelInvitation;
+$("#edge-cancel").onclick=cancelInvitation;
+$("#edge-file").onclick=()=>{if(invitation) saveLocal("invite.txt",new Blob([invitation.code],{type:"text/plain"}));};
+$("#edge-copy").onclick=async ()=>{
+  if(!invitation) return;
+  try {await navigator.clipboard.writeText(invitation.code);$("#edge-message").textContent="Copied. Keep the invitation private.";}
+  catch {$("#edge-message").textContent="Clipboard unavailable. Save the text file instead.";}
+};
+edgeForm.onsubmit=async e=>{
+  e.preventDefault();
+  const project=$("#edge-project").value, capabilities=["probe",...new FormData(edgeForm).getAll("capability")];
+  const ticket=++inviteSerial;
+  $("#edge-create").disabled=true;
+  $("#edge-message").textContent="";
+  try {
+    const item=await api("edge/invite",{project,capabilities});
+    if(ticket!==inviteSerial||!edgeDialog.open) {await api("edge/cancel",{id:item.id});return;}
+    invitation=item;
+    edgeForm.hidden=true;
+    $("#edge-qr").src="data:image/png;base64,"+item.qr;
+    $("#edge-scope").textContent=[project,...capabilities].join(" · ");
+    $("#edge-issued").hidden=false;
+    $("#edge-qr").scrollIntoView({block:"nearest"});
+    watchInvite(item);
+  } catch(error) {$("#edge-message").textContent=error.message;}
+  finally {$("#edge-create").disabled=false;}
+};
+
 function deviceCard(d) {
   const s=d.signal, rule=reading(d.limits,true);
   const access=d.access==="probe"?"Probe only":"Existing grants";
-  const status=d.paired?(d.online?"Online":"Offline"):"Map only";
+  const status=d.paired?workerState(d):"Map only";
   const details=[catalogLabel(d.kind),d.location,d.project,d.station?"GPU · "+d.station:""].filter(Boolean);
   const tags=d.roles.map(r=>badge(catalogLabel(r),"live")).join("");
   const sample=s?'<small>'+esc([s.fresh?"Latest":"Stale",s.source,new Date(s.received*1000).toLocaleTimeString(),
@@ -303,7 +407,7 @@ function deviceCard(d) {
     '<div class="line">'+tags+'</div>'+
     (d.features.length?'<small>'+esc(d.features.join(" · "))+'</small>':"")+
     (d.paired?'<small>Approved · '+esc(d.capabilities.join(", "))+(d.hardware_shared?" · Hardware saved":"")+'</small>':"")+
-    (rule?'<small>Limits · '+esc(rule)+'</small>':"")+sample+
+    edgeMetrics(d.edge)+(rule?'<small>Limits · '+esc(rule)+'</small>':"")+sample+
     '<div class="between device-bottom"><small class="'+(d.paired&&d.restriction?"warn":"")+'">'+
     esc(d.paired?(d.restriction||access):"No access")+'</small><button class="small" data-device="'+esc(d.id)+'">Edit device</button></div></article>';
 }
@@ -590,6 +694,7 @@ async function refresh() {
     $("#service").textContent = data.queue.paused ? "Dispatch paused" : "Coordinator online";
     $("#service").className = "pill "+(data.queue.paused?"warn":"ok");
     syncOptions();
+    if (!$("#companion").hidden && syncCompanion()) loadCompanion();
     if (!initialized) { wizard(!data.objectives.length); initialized = true; }
     goals(); tables(); teamView();
     loadBoard();
@@ -643,6 +748,9 @@ $("#pair-first").onclick = $("#team-network").onclick = () => {
 };
 function targets() {
   const peers = paired().filter(d=>d.project===hf.project.value);
+  $("#edge-format").textContent=hf.capability.value==="edge-frames"?
+    "Paste a JSON list of up to 256 frame times in milliseconds in the request, e.g. [12, 14, 21].":
+    hf.capability.value==="edge-text"?"Paste up to 2,000 characters. The worker returns line, word and byte counts and a checksum.":"";
   const offers = [...new Set(["probe","check","sync-check","hermes",...peers.flatMap(d=>d.capabilities)])];
   $("#sync-options").hidden=hf.capability.value!=="sync-check";
   options(hf.run_id,data.runs.filter(r=>r.project===hf.project.value && r.branch && ["ready","checkpoint"].includes(r.status))
@@ -651,7 +759,7 @@ function targets() {
   options(hf.pool,data.team.pools.map(p=>[p.name,p.name+" · "+p.free+" free"]),"Unpooled");
   render("#offers",offers.map(c=>'<option value="'+esc(c)+'"></option>').join(""));
   options(hf.target,peers.filter(d=>d.capabilities.includes(hf.capability.value)).map(
-    d=>[d.id,deviceLabel(d.id)+(d.online?"":" · offline")+(d.spec.pool?" · "+d.spec.pool:"")]),"Any approved match");
+    d=>[d.id,deviceLabel(d.id)+(d.online?"":" · "+workerState(d).toLowerCase())+(d.spec.pool?" · "+d.spec.pool:"")]),"Any approved match");
 }
 hf.project.onchange = hf.capability.oninput = targets;
 hf.target.onchange=()=>{
@@ -681,7 +789,7 @@ $("#check-fit").onclick=async ()=>{
     out.innerHTML='<small>All approved devices in this project. Choose a target above to pin it.</small>'+
       (result.capability==="hermes"?"<small>Hermes reviews text only. A detected tool does not grant command access.</small>":"")+
       (result.devices.map(d=>'<div class="between"><span>'+esc(d.name)+'</span>'+
-        badge(d.id===result.recommended?"Recommended":d.reason,d.reason==="eligible"?"ok":"warn")+'</div>').join("")||
+        badge(d.id===result.recommended?"Recommended":d.id===result.on_wake?"On next wake":d.reason,d.reason==="eligible"?"ok":"warn")+'</div>').join("")||
         "<p>No devices approved.</p>");
   } catch(error) { if(seq===fitRequest) out.textContent=error.message; }
 };
@@ -723,7 +831,7 @@ function card(header, title, details, buttons) {
 }
 function pairing(d) {
   return card(badge("Pairing","warn")+esc(d.project),d.name,'<p>'+esc(d.capabilities.join(" · "))+
-    '</p><small>'+esc(describe(d.spec))+'</small><small>'+esc(d.id)+'</small>',button("pair",d.id,"Enter code","primary")+button("revoke",d.id,"Dismiss"));
+    '</p><small>'+esc(describe(d.spec))+'</small>'+edgeMetrics(d.spec.edge)+'<small>'+esc(d.id)+'</small>',button("pair",d.id,"Enter code","primary")+button("revoke",d.id,"Dismiss"));
 }
 const requestLink = id => button("request",id,"Details","link");
 function decision(r) {
@@ -770,13 +878,14 @@ $("#memory").onsubmit=async e=>{
 };
 function teamView() {
   operationsView();
+  $("#edge-open").disabled=false;
   firstProject($("#pair-project")); firstProject($("#memory-project"));
   pairPrompt(); loadNotes();
   const pending=data.team.devices.filter(d=>d.state==="pending").map(pairing);
   render("#pending-devices",pending.join(""));
   render("#paired",table(paired(),[
     ["Device",d=>esc(d.name)+"<small>"+esc(d.project)+" · "+esc(d.id.slice(-6))+"</small>"],
-    ["Connection",d=>badge(d.online?"Online":"Offline",d.online?"ok":"")+"<small>"+(d.verified?"Probe verified":"No probe yet")+"</small>"],
+    ["Connection",d=>badge(workerState(d),d.online?"ok":"")+"<small>"+(d.verified?"Probe verified":"No probe yet")+"</small>"],
     ["Offers",d=>esc(d.capabilities.join(", "))+"<small>"+esc(describe(d.spec))+"</small>"],["Work",d=>esc(d.active||"—")+"<small>"+d.turns+" turns · "+Math.round(d.seconds||0)+" s</small>"],
     ["",d=>(d.capabilities.includes("probe")?button("test-peer",d.id,"Test"):"")+button("revoke",d.id,"Revoke")]
   ],"Pair a device to see its heartbeat and capabilities."));
@@ -792,7 +901,7 @@ function teamView() {
   render("#decisions",decisions.join("")||'<p>All caught up. New drafts, questions and reviews will appear here.</p>');
   render("#in-flight",requestTable(data.team.requests.filter(r=>busy.includes(r.state))));
   render("#recent-requests",requestTable(data.team.recent));
-  render("#team-summary",paired().map(d=>'<div class="line">'+badge(d.online?(d.active?"Working":"Online"):"Offline",d.online?"ok":"")+
+  render("#team-summary",paired().map(d=>'<div class="line">'+badge(workerState(d),d.online?"ok":"")+
     esc(d.name)+'</div><small>'+esc([d.project,...d.capabilities].join(" · "))+'</small>').join("")||"<p>No paired devices.</p>");
 }
 async function reviewRelease(id) {
@@ -805,9 +914,13 @@ async function reviewRelease(id) {
       '? Only use a trusted worker. Check the commit for credentials before sharing.</p>'+
       '<p>Input · '+esc(r.requirements.asset||"none")+' · Result budget '+r.requirements.return_mb+' MiB</p>':"")+
     '<label>Share one project note<select id="share-note"></select></label><div id="note-preview"></div>'+
-    '<p>The selected worker will receive this request and any attached note. Its local adapter may contact a provider.</p>'+
+    '<p>Lightweight workers receive only the input and task identifiers. Other workers receive the request and any attached note. Their adapters may contact a provider.</p>'+
     '<div class="actions">'+button("send-request",id,"Release to queue","primary")+'</div>');
   const select=$("#share-note");
+  if(["edge-frames","edge-text"].includes(r.capability)||paired().find(d=>d.id===r.target)?.spec.edge) {
+    select.closest("label").hidden=true;
+    return;
+  }
   options(select,notes.map(n=>[n.id,n.summary]),"Share no notes");
   select.onchange=()=>{
     const n=notes.find(n=>n.id===select.value);

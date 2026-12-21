@@ -693,6 +693,11 @@ def main(argv=None):
     hardware.commands(sub)
     from . import registry
     registry.commands(sub)
+    from . import onboarding
+    onboarding.commands(sub)
+    from . import companion, insights
+    companion.commands(sub)
+    insights.commands(sub)
     studio_commands(sub)
     evidence_commands(sub)
     from . import quality

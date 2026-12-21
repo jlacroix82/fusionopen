@@ -1,5 +1,6 @@
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -32,6 +33,16 @@ def record(cfg, name="lab", n=6, seconds=4, project="demo", ok=True):
         ledger.add_attempt(rid, name, "answer", ok, False, None, "private response", time.time()-seconds,
                            route=cfg.workers[name], cfg=cfg, usage={"input_tokens": 1024, "output_tokens": 256})
         ledger.update_run(rid, finished=time.time(), status="answered" if ok else "failed", winner=name)
+
+
+def test_simultaneous_runs_retry_a_duplicate_id_without_overwriting(lab, monkeypatch):
+    ids = iter(["abcd00000001", "abcd00000001", "abcd00000002"])
+    monkeypatch.setattr(ledger, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=next(ids))))
+    monkeypatch.setattr(ledger, "time", SimpleNamespace(strftime=lambda fmt: "20000101-120000-", time=lambda: 1))
+    first, second = [ledger.new_run("demo", label, "standard", "single", "rules") for label in ("a", "b")]
+    assert first.endswith("abcd00000001") and second.endswith("abcd00000002")
+    with ledger.db() as db:
+        assert dict(db.execute("select id,task from runs")) == {first: "a", second: "b"}
 
 
 def test_planning_is_read_only_and_cold_start_is_honest(lab):

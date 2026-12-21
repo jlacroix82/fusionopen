@@ -296,12 +296,17 @@ def db(*, write: bool = False):
 
 
 def new_run(project: str, task: str, effort: str, pattern: str, orchestrator: str) -> str:
-    rid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
     with db() as con:
-        con.execute("insert into runs (id, project, task, effort, pattern, orchestrator, status, created)"
-                    " values (?,?,?,?,?,?,?,?)",
-                    (rid, project, task, effort, pattern, orchestrator, "running", time.time()))
-    return rid
+        # Match queued job IDs. Let the primary key arbitrate concurrent writers.
+        for _ in range(4):
+            rid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:12]
+            inserted = con.execute(
+                """insert into runs (id, project, task, effort, pattern, orchestrator, status, created)
+                   values (?,?,?,?,?,?,?,?) on conflict(id) do nothing""",
+                (rid, project, task, effort, pattern, orchestrator, "running", time.time()))
+            if inserted.rowcount:
+                return rid
+    raise RuntimeError("could not allocate a unique run ID")
 
 
 def update_run(rid: str, **fields) -> None:

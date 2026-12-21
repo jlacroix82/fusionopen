@@ -346,3 +346,41 @@ def test_queued_grant_revocation_and_global_pause(setup, fo_home):
     outcome = perform("edit")
     assert outcome.status == "failed" and studio.report(bid)["state"] == "paused"
     assert not setup[1] and not queue.claim()
+
+def test_item_decision_survives_refresh_and_releases_only_its_item(setup):
+    from fusionopen import desk
+    bid = board()
+    item = studio.add(bid, "Pick style", ["app.txt"])
+    other = studio.add(bid, "Independent", ["other.txt"])
+    q = desk.ask("demo", bid, item, "Sky?", ["Amber", "Blue"])["id"]
+    with pytest.raises(ValueError):
+        desk.ask("demo", bid, item, "Again?", ["x", "y"])
+    studio.start(bid)
+    assert [j["item"] for j in studio.report(bid)["jobs"]] == [other]
+    assert desk.activity("demo")["pending"][0]["id"] == q
+    for project, choice in [("foreign", "Blue"), ("demo", "invalid")]:
+        with pytest.raises(ValueError):
+            desk.answer(project, q, choice)
+    assert desk.answer("demo", q, "Blue")["changed"]
+    assert not desk.answer("demo", q, "Blue")["changed"]
+    with pytest.raises(ValueError):
+        desk.answer("demo", q, "Amber")
+    report = studio.report(bid)
+    assert [j["item"] for j in report["jobs"]] == [other, item]
+    from fusionopen import studio_work
+    assert studio_work._context(report, "edit", report["items"][0])["decision"]["answer"] == "Blue"
+    assert not studio_work._context(report, "edit", report["items"][1])["decision"]
+
+
+def test_decision_does_not_restart_a_paused_board(setup):
+    from fusionopen import desk
+    bid = board()
+    item = studio.add(bid, "Choose first", ["app.txt"])
+    q = desk.ask("demo", bid, item, "Select", ["a", "b"])["id"]
+    studio.start(bid)
+    assert studio.report(bid)["state"] == "running" and queue.claim() is None
+    studio.pause(bid)
+    desk.answer("demo", q, "a")
+    assert not studio.report(bid)["jobs"]
+    studio.start(bid)
+    assert queue.claim()

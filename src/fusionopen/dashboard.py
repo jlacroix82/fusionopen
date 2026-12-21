@@ -159,12 +159,14 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError("expected an object")
             if path.startswith("/api/companion/"):
-                from . import companion, inference, insights
+                from . import companion, desk, inference, insights
                 methods = {"access": companion.owner, "issue": companion.issue, "revoke": companion.revoke,
                            "publish": companion.publish, "withdraw": companion.withdraw,
                            "models": insights.report, "inference": inference.plan,
                            "specialists": insights.listing, "add": insights.create,
-                           "remove": insights.remove, "queue": insights.queue}
+                           "remove": insights.remove, "queue": insights.queue,
+                           "activity": desk.activity, "talk": desk.talk, "session": desk.session,
+                           "ask": desk.ask, "answer": desk.answer}
                 return self._send(200, methods[path.removeprefix("/api/companion/")](**body))
             if path == "/api/gpu/plan":
                 return self._send(200, gpu.plan(**body))

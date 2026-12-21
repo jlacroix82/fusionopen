@@ -218,7 +218,8 @@ def _snapshot(con, bid, limit=50):
             j["state"] = "uncertain"
     events = [dict(r) for r in con.execute("""select * from studio_events where studio=?
               order by seq desc limit ?""", (bid, limit))]
-    return b | dict(items=_items(con, bid), jobs=jobs, events=events,
+    from .desk import decisions
+    return b | dict(items=_items(con, bid), jobs=jobs, events=events, decisions=decisions(con, b["project"], bid),
                     attempts=sum(j["role"] == "edit" for j in jobs),
                     tokens=(sum(j["tokens"] or 0 for j in jobs)
                             if any(j["tokens"] is not None for j in jobs) else None),
@@ -312,7 +313,11 @@ def fill(con, cfg, bid):
 
     reserved = [i for i in items if i["state"] in ("editing", "candidate", "reviewing")]
     complete = {i["id"] for i in items if i["state"] in ("integrated", "superseded")}
+    waiting = {r[0] for r in con.execute(
+        "select item from item_decisions where board=? and closed is null", (bid,))}
     for i in items:
+        if i["id"] in waiting:
+            continue
         if slots <= 0:
             break
         if i["state"] != "waiting" or not set(i["requires"]) <= complete:
@@ -334,6 +339,9 @@ def fill(con, cfg, bid):
         _send(con, cfg, b, b["scout"], "scout")
         con.execute("update studios set discovered=discovered+1 where id=?", (bid,))
     elif not busy:
+        if slots > 0 and any(i["state"] == "waiting" and i["id"] in waiting for i in items):
+            con.execute("update studios set reason='Waiting for a decision' where id=?", (bid,))
+            return
         reason = "All items integrated" if len(complete) == len(items) and items else "No eligible work"
         if slots <= 0 and len(complete) < len(items):
             reason = "Edit budget exhausted"

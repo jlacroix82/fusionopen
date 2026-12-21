@@ -31,7 +31,7 @@ The new tables and indexes are additive. Existing device, queue and Studio
 records stay in place. Use the same release for processes writing the ledger.
 
 ```sh
-python -m pip install "fusionopen-0.18.0-py3-none-any.whl[companion,visual]"
+python -m pip install "fusionopen-0.19.0-py3-none-any.whl[companion,visual]"
 fo companion serve
 ```
 

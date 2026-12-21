@@ -141,3 +141,27 @@ def test_cli_profile_lifecycle(routes, capsys):
     assert json.loads(capsys.readouterr().out)["totals"]["calls"] == 0
     main(["specialist", "remove", "A", sid])
     assert json.loads(capsys.readouterr().out)["removed"]
+
+def test_specialist_conversation_releases_slot_and_carries_history(routes, monkeypatch):
+    from fusionopen import desk
+    cluster.configure("gpu", 6, 4, 4)
+    sid = insights.create("A", "Analyst", "advisor", "ask", "Explain")["id"]
+    monkeypatch.setattr(engine, "run_worker", lambda *a, **kw: Result("advisor", True, "First reply"))
+    job = desk.talk("A", sid, "First", "m1")
+    assert desk.talk("A", sid, "First", "m1") == job
+    with pytest.raises(ValueError):
+        desk.talk("A", sid, "Second", "m2")
+    with pytest.raises(ValueError):
+        desk.session("A", sid, "sleep")
+    coordinator.perform(coordinator.claim())
+    assert desk.activity("A")["sessions"][0]["turns"][0]["reply"] == "First reply"
+    assert desk.session("A", sid, "sleep")["paused"]
+    with pytest.raises(ValueError):
+        desk.talk("A", sid, "new", "m2")
+    desk.session("A", sid, "wake")
+    rid = desk.talk("A", sid, "new", "m2")["id"]
+    assert "First reply" in coordinator.get(rid)["task"]
+    coordinator.perform(coordinator.claim())
+    assert not desk.session("A", sid, "reset")["turns"]
+    with pytest.raises(ValueError):
+        desk.talk("B", sid, "foreign", "m3")

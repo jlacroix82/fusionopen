@@ -17,7 +17,7 @@ def _run(args):
     elif args.op == "simulate":
         data = forecast.simulate(forecast.workload(**options), args.policy, inference.money(args.budget))
     elif args.op == "import":
-        data = inference.save_replay(args.project, args.worker, args.path, args.slots)
+        data = inference.save_replay(args.project, args.worker, args.path, args.slots, follow=args.follow)
     else:
         data = inference_replay.replay(args.path, args.slots)
     print(ledger.dumps(data))
@@ -38,6 +38,7 @@ def commands(sub):
             cmd.add_argument("project")
         if op == "import":
             cmd.add_argument("worker")
+            cmd.add_argument("--follow", action="store_true", help="refresh on completed, append-only waves")
         if op in ("import", "replay"):
             cmd.add_argument("path")
             cmd.add_argument("--slots", type=int, default=128)

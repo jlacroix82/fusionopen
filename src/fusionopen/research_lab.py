@@ -24,6 +24,13 @@ ERRORS = (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError, 
           OverflowError, sqlite3.Error, subprocess.SubprocessError)
 
 
+def _unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate field in lab data")
+    return obj
+
+
 def _read(path, limit=128 * 1024):
     if not stat.S_ISREG(path.stat().st_mode):
         raise ValueError("not a regular file")
@@ -31,7 +38,7 @@ def _read(path, limit=128 * 1024):
         raw = fh.read(limit + 1)
     if len(raw) > limit:
         raise ValueError("input too large")
-    return json.loads(raw)
+    return json.loads(raw, object_pairs_hook=_unique)
 
 
 def settings():
@@ -105,7 +112,7 @@ def _topology(root, options, facts, now):
             or set(groups) != {"A", "B"} or not all(g["restore_recipe"] and g["model_id"] for g in groups.values())):
         facts["holds"].append("Commissioning or recovery evidence incomplete")
     a, b = (_nodes(groups[k]["nodes"], 4) for k in ("A", "B"))
-    if a & b:
+    if a & b or len({node.casefold() for node in a | b}) != 8:
         raise ValueError("overlapping groups")
     protected = _nodes(options["protected"], len(options["protected"]))
     if protected not in (a, b, a | b):

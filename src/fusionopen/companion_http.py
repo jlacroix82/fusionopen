@@ -85,6 +85,7 @@ def application(origin):
     def static(request):
         name, mime = {"/": ("companion.html", "text/html"),
                       "/inference.css": ("inference.css", "text/css"),
+                      "/research.css": ("research.css", "text/css"),
                       "/research.js": ("research.js", "text/javascript"),
                       "/inference.js": ("inference.js", "text/javascript"),
                       "/companion.css": ("companion.css", "text/css"),
@@ -147,7 +148,7 @@ def application(origin):
         return _error(401 if isinstance(exc, PermissionError) else 400)
 
     web = Starlette(routes=[Route("/", static), Route("/companion.css", static), Route("/companion.js", static),
-                            Route("/research.js", static),
+                            Route("/research.js", static), Route("/research.css", static),
                             Route("/inference.js", static), Route("/inference.css", static),
                             Route("/login", login, methods=["POST"]), Route("/logout", logout, methods=["POST"]),
                             Route("/report/{hours:int}", report), Route("/media/{media}", media),

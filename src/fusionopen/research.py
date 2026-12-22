@@ -6,7 +6,7 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import ledger, research_lab as lab
+from . import config, ledger, research_lab as lab, research_study
 
 ZONE = "America/New_York"
 GAP = 180
@@ -107,6 +107,16 @@ def _plan(db, facts, window, now, lost):
     return "No proposal fits remaining budget or time" if queue else "Awaiting costed proposals"
 
 
+def _monitor(summary, window):
+    start, end = window["start"], window["end"]
+    return dict(samples=summary["samples"], blocked=summary["blocked"],
+                first=summary["first"], last=summary["last"], gap=summary["gap"],
+                partial=summary["gap"] or summary["first"] > start + GAP,
+                earlier=summary.get("earlier", summary["samples"]),
+                hours=[dict(start=hour, **summary.get("hours", {}).get(str(hour), dict(samples=0, blocked=0)))
+                       for hour in range(int(start), int(end), 3600)])
+
+
 def _finalize(db, now):
     for row in db.execute("select * from research_nights where report is null order by night").fetchall():
         window = _times(date.fromisoformat(row["night"]))
@@ -118,6 +128,9 @@ def _finalize(db, now):
         qualified = complete and not summary["holds"]
         report = dict(summary, night=row["night"], complete=complete, qualified=qualified,
                       recorded=now, **_spent(db, row["night"]))
+        report.pop("hours", None)
+        report["timeline"] = _monitor(summary, window)["hours"]
+        report["earlier"] = summary.get("earlier", summary["samples"])
         db.execute("update research_nights set report=?,qualified=? where night=? and report is null",
                    (ledger.dumps(report), int(qualified), row["night"]))
 
@@ -130,6 +143,11 @@ def _sample(db, facts, window, now):
     if row and row["report"]:
         return
     s = json.loads(row[0]) if row else dict(first=now, last=now, samples=0, gap=False, holds=[], blocked=0)
+    s.setdefault("earlier", s["samples"])
+    key = str(int(now // 3600) * 3600)
+    bucket = s.setdefault("hours", {}).setdefault(key, dict(samples=0, blocked=0))
+    bucket["samples"] += 1
+    bucket["blocked"] += int(bool(facts["holds"]))
     s["samples"] += 1
     s["blocked"] += int(bool(facts["holds"]))
     s["gap"] |= now - s["last"] > GAP
@@ -176,9 +194,15 @@ def _report(db, *, owner):
         data["decision"] = "Observation stale"
         data["holds"].append("Refresh required")
         data["spare"] = 0
+        data["watchdog"] = data["serving"] = False
     data["expires"] = active[0] if active and not stale else None
     if data["decision"] == "Reserved on paper" and not data["expires"]:
         data["decision"] = "Reservation ended"
+    night = db.execute("select summary from research_nights where night=?", (data["window"]["night"],)).fetchone()
+    if night:
+        summary = json.loads(night[0])
+        data["monitor"] = _monitor(summary, data["window"])
+        data["monitor"]["cleared"] = sorted(set(summary["holds"]) - set(data["holds"]))
     reports = [json.loads(r[0]) for r in db.execute(
         "select report from research_nights where report is not null order by night desc limit 7")]
     qualified = db.execute("select count(*) from research_nights where qualified=1").fetchone()[0]
@@ -194,11 +218,22 @@ def _report(db, *, owner):
     return data
 
 
-def status():
-    if lab.settings() is None:
-        return dict(mode="off", decision="Observation disabled", dispatch=False)
+def status(project=None):
+    disabled = lab.settings() is None
+    off = dict(mode="off", decision="Observation disabled", dispatch=False)
+    if disabled and not project:
+        return off
     with ledger.db() as db:
-        return _report(db, owner=True)
+        db.execute("begin")
+        result = off if disabled else _report(db, owner=True)
+        if not project:
+            row = db.execute("select project from research_sharing").fetchone()
+            project = row[0] if row else None
+        if project:
+            cfg = config.load()
+            if project in cfg.projects and (study := research_study.read(db, cfg, project)):
+                result.update(study=study, study_project=project)
+        return result
 
 
 def share(project):
@@ -217,7 +252,10 @@ def companion_report(db, project):
     if (settings and settings.get("mode") == "observe" and project
             and db.execute("select 1 from research_sharing where project=? and binding=?",
                            (project, companion._binding(project))).fetchone()):
-        return _report(db, owner=False)
+        report = _report(db, owner=False)
+        if study := research_study.read(db, config.load(), project, shared=True):
+            report["study"] = study
+        return report
 
 
 def detail(key):
@@ -231,6 +269,13 @@ def detail(key):
 def _run(args):
     if args.op == "propose":
         result = propose(args.id, args.hypothesis, args.metric, args.minutes, args.download_gib, args.score)
+    elif args.op == "verify":
+        result = research_study.verify(args.project, args.path)
+    elif args.op == "unfollow":
+        from . import research_source
+        result = research_source.unfollow(args.project)
+    elif args.op == "findings":
+        result = research_study.findings(args.project)
     elif args.op == "show":
         result = detail(args.id)
     elif args.op in ("share", "unshare"):
@@ -240,16 +285,22 @@ def _run(args):
     else:
         if args.op == "observe":
             tick()
-        result = status()
+        result = status(getattr(args, "project", None))
     print(ledger.dumps(result))
 
 
 def commands(sub):
     parser = sub.add_parser("research", help="inspect the research backlog and observation-only night plan")
     actions = parser.add_subparsers(dest="op", required=True)
-    for op in ("status", "observe", "propose", "withdraw", "show", "share", "unshare"):
+    for op in ("status", "observe", "propose", "withdraw", "show", "share", "unshare", "findings", "verify", "unfollow"):
         cmd = actions.add_parser(op)
         cmd.set_defaults(fn=_run)
+        if op == "status":
+            cmd.add_argument("--project")
+        if op in ("verify", "findings", "unfollow"):
+            cmd.add_argument("project")
+        if op == "verify":
+            cmd.add_argument("path")
         if op == "share":
             cmd.add_argument("project", help="publish fleet summary to this project's usage readers")
         if op in ("propose", "withdraw", "show"):

@@ -1,4 +1,4 @@
-# Research observations in 0.21
+# Research observations
 
 Use the **Research** tab in the coordinator's Companion panel or `fo research status`
 to answer three questions. Which experiments look promising? Is a separate group of
@@ -9,6 +9,92 @@ serving group, claim a physical lease, pause other queues, change the lab contro
 start downloads, promote models or allocate an RTX card. A reservation records a
 hypothetical cost in FusionOpen's ledger. It provides no right to use any hardware.
 The independent lab watchdog remains responsible for live cancellation and recovery.
+
+## Offline studies in 0.22
+
+The research observer and the offline study can run independently. Both work
+without model calls. A study uses a completed local [Swarm export](INFERENCE.md).
+Inspect an archive before saving it. Importing replaces the active replay.
+
+```sh
+fo inference replay ./swarm.json --slots 128
+fo inference import demo local-worker ./swarm.json --slots 128 --follow
+fo research findings demo
+fo research verify demo ./swarm.json
+fo research status --project demo
+fo research unfollow demo
+```
+
+Choose an allowed, pooled loopback API worker. Use a trusted file in a private
+directory. Without `--follow`, imports are one-time. Following pins the local path,
+worker configuration and project. The coordinator checks one source each minute,
+starting with the least recently checked. It parses changed files in a background
+thread. Every prior wave must still match in order and content, and every new wave
+must be complete. Incomplete files, changed history or a different route leave
+the last good evidence intact. Check **Routes and coverage** for refresh status.
+An explicit fresh import is required to accept rewritten history. Unfollowing
+stops checks and preserves results. Clearing inference removes saved studies too.
+
+The ledger keeps up to eight distinct aggregate studies per project and the current
+wave summary. The private source record includes its path, file metadata and a
+fingerprint. Raw prompts, per-job records and scripts stay out of the ledger.
+Verification recomputes the saved measurements, including millisecond durations,
+without updating the ledger. It checks reproducibility, not the truth of a worker's
+original claims. Imports from before 0.22 need the original export for comparisons.
+
+### Interpret the experiment
+
+**Companion → Research** shows current monitoring alongside archived evidence.
+A shared study requires both research sharing and inference sharing on the same
+project, an unchanged route and a usage grant. Only the coordinator owner sees
+wave labels in inference plans, study fingerprints and earlier imports. The
+trusted `research_status` tool accepts an optional project and returns selected
+comparisons. The browser and `fo research findings` include the full grid.
+
+- The chart groups adjacent waves into at most 32 intervals. Heights show the
+  nearest-rank p95 of answered request durations. Gold indicates failures.
+  A request can represent a retry. An answer alone does not establish quality.
+- Traffic groups are derived from the recorded launch mode. Unknown sources
+  are grouped together. Decode counts are the sum of available counters,
+  which may include unrelated work. Peak gauges and batch sizes are separate.
+- With at least 12 waves, the first two thirds are used for calibration and
+  the remainder for a retrospective check. Only ordered, non-overlapping
+  `window` and `last` timestamps support a selection. Multiple sources with
+  enough evidence receive their own split. A retrospective check cannot
+  substitute for a new live trial.
+
+### Compare launch policies
+
+Full waves have at least as many jobs as the chosen slot limit. Keep the recorded
+service durations and start order, make all jobs ready at zero and compare with
+immediate dispatch. A heap simulation and an independent sorted-event check must
+agree on every start. At 128 slots the grid has 24 alternatives.
+
+| Family | Settings |
+| --- | --- |
+| Permanent reservation | Keep 1, 2, 4 or 8 slots free throughout each wave |
+| Pacing | Space batch starts by 5, 10, 20 or 50 ms |
+| Temporary reservation | Keep two slots free for 3, 7, 12 or 20 seconds with 0, 10, 20 or 50 ms spacing |
+
+For each wave, two one-second priority requests arrive together in separate
+scenarios at 1, 5, 10, 30 and 60 seconds. Existing jobs finish normally.
+Wait is the p95 delay to the second probe start. It is not measured first-token
+latency. The throughput comparison uses the ratio of summed batch-only makespans.
+The probes have no effect on that separate cost estimate. Peak starts are the
+p95 across waves of the maximum number of starts in a rolling second.
+
+Calibration requires eight full waves and a later check requires four. A policy
+must reduce peak starts by at least 20% and one-second wait by at least 25%.
+Five-second wait cannot increase. Later waits, batch p95 and aggregate throughput
+must stay within 5% of the baseline or improve. Among eligible alternatives,
+prefer the smallest sum of probe waits, then the lowest throughput cost.
+The later check evaluates that same choice without selecting a replacement.
+
+The timeout analysis tries nine deadlines from 30 to 720 seconds. It chooses
+the shortest that would discard at most 0.1% of answers and avoid at least
+5% of failed request time. Durations overlap, so the time is a sum across
+requests, not elapsed wall time or node-hours. A missing failure sample
+cannot confirm the proposal. No finding changes scheduling, timeouts or leases.
 
 ## Opt in on the coordinator
 

@@ -296,6 +296,16 @@ create table if not exists companion_notes (
   reply text, answered real, target text, unique(author,nonce)
 );
 create index if not exists notes_project on companion_notes(project,created);
+create table if not exists research_sources (
+  project text primary key, binding text not null, worker text not null, route text not null,
+  path text not null, slots integer not null, waves integer not null, prefix text not null,
+  stamp text not null, state text not null, checked real not null
+);
+create table if not exists research_studies (
+  project text not null, binding text not null, worker text not null, route text not null,
+  digest text not null, recorded real not null, summary text not null,
+  primary key(project, binding, worker, route, digest)
+);
 create table if not exists research_proposals (
   id text primary key, score integer not null, minutes integer not null, gib integer not null,
   hypothesis text not null, metric text not null, created real not null, withdrawn integer default 0

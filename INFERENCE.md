@@ -34,8 +34,12 @@ Job fields are an opaque ID, start and finish offsets in seconds and the
 terminal outcome. Use non-sensitive wave names because the summary includes
 them. The optional server counters can include unrelated requests. Replay
 rejects duplicate IDs within a wave, conflicting totals, invalid offsets,
-unfinished waves, files over 8 MiB, more than 256 waves or over 4,096 jobs
-per wave.
+unfinished waves, files over 8 MiB, more than 1,024 waves, over 4,096 jobs
+per wave or over 100,000 jobs in one file. Saved plans include up to 16 waves,
+ranked by failure count for larger archives. Totals include every wave.
+Companion replaces wave names with numbers. Use `fo inference replay` for
+the complete wave list or [Research](RESEARCH.md#offline-studies-in-022)
+for holdout comparisons and optional append-only refreshes.
 
 Replay orders jobs by recorded start, makes them all available at time zero
 and assigns the next job to the earliest free slot. Durations and outcomes
@@ -132,7 +136,7 @@ changed routes require renewed sharing. Browser clients receive an Inference
 tab and MCP clients receive the same data inside `model_usage`. No extra
 remote tools are exposed. Imported summaries omit job IDs, prompts, paths,
 responses and credentials. Use `fo inference clear demo` to remove the saved
-settings and replay, retaining ordinary call history.
+settings, replay, study history and source subscription, retaining ordinary call history.
 
 ## Serving profiles in 0.18
 

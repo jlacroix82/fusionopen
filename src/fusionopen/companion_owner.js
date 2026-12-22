@@ -101,7 +101,7 @@ async function loadCompanion() {
     const result=await cpCall(cpTab,cpTab==="models"?{hours:Number($("#cp-period").value)}:{});
     if (seq!==cpPending || project!==cpSelector.value) return;
     ({access:cpAccess,models:cpModels,inference:cpInference,
-      research:report=>{$("#cp-research").innerHTML=researchPanel(report);},activity:cpActivity,specialists:cpSpecialists})[cpTab](result);
+      research:report=>drawResearch($("#cp-research"),report),activity:cpActivity,specialists:cpSpecialists})[cpTab](result);
     $("#cp-"+cpTab).hidden=false;
     $("#cp-status").textContent="";
   } catch(error) { $("#cp-status").textContent=error.message; }

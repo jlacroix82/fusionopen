@@ -255,3 +255,43 @@ def test_budget_drift_suspends(observer):
     result = sample(observer, 60)
     assert "Budget changed" in result["holds"]
     assert result["history"][0]["state"] == "suspended"
+
+
+def test_hourly_coverage_and_recovered_alerts(observer):
+    observer.off.add("guard.service")
+    sample(observer)
+    observer.off.clear()
+    result = sample(observer, 3600)
+    monitor = result["monitor"]
+    assert monitor["hours"][0]["blocked"] == 1 and monitor["hours"][1]["samples"] == 1
+    assert monitor["gap"] and monitor["partial"]
+    assert monitor["cleared"] == ["Independent watchdog unavailable"]
+    observer.now = when(5, 8, 10)
+    sealed = sample(observer)["reports"][0]
+    assert not sealed["qualified"] and sealed["timeline"] == monitor["hours"]
+    assert "hours" not in sealed and not sealed["complete"]
+
+
+def test_upgrade_never_fabricates_earlier_samples(observer):
+    w = r._window(observer.now)
+    legacy = dict(first=observer.now-200, last=observer.now-20, samples=5, blocked=5,
+                  holds=["Earlier hold"], gap=False, screened=1, proposed=2)
+    with ledger.db(write=True) as db:
+        db.execute("insert into research_nights(night,summary) values(?,?)", (w["night"], json.dumps(legacy)))
+    monitor = sample(observer)["monitor"]
+    assert monitor["samples"] == 6 and monitor["earlier"] == 5
+    assert sum(h["samples"] for h in monitor["hours"]) == 1
+
+
+def test_repeated_hour_has_two_buckets_and_missing_hour_is_absent():
+    for d, hours in ((date(2026, 3, 7), 15), (date(2026, 10, 31), 17)):
+        w = r._times(d)
+        report = r._monitor(dict(samples=1, blocked=1, gap=False, first=w["start"], last=w["start"]), w)
+        assert len({row["start"] for row in report["hours"]}) == hours
+
+
+def test_duplicate_ownership_fields_fail_closed(observer):
+    (observer.home / lab.OPTIONS).write_text('{"mode":"observe","mode":"observe"}')
+    result = sample(observer)
+    assert "Invalid observer configuration" in result["holds"]
+    assert not result["watchdog"]

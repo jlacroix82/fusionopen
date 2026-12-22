@@ -6,7 +6,7 @@ from . import forecast, inference, inference_replay, ledger
 
 def _run(args):
     options = {k: v for k, v in vars(args).items() if k in
-               ("lane", "requests", "input_tokens", "output_tokens", "deadline", "model") and v is not None}
+               ("lane", "requests", "input_tokens", "output_tokens", "deadline", "model", "prefix_tokens") and v is not None}
     if args.op == "configure":
         data = inference.configure(args.project, args.policy, offers=[(n, float(i), float(o))
                                    for n, i, o in args.offer], budget=args.budget, share=args.share, **options)
@@ -45,7 +45,7 @@ def commands(sub):
             cmd.add_argument("--policy", choices=forecast.POLICIES, default=None if op == "plan" else "local-only")
             cmd.add_argument("--lane", choices=["interactive", "batch"])
             cmd.add_argument("--model")
-            for flag in ("requests", "input-tokens", "output-tokens", "deadline"):
+            for flag in ("requests", "input-tokens", "output-tokens", "deadline", "prefix-tokens"):
                 cmd.add_argument("--" + flag, type=int)
         if op == "configure":
             cmd.add_argument("--share", action="store_true", help="include the plan in Companion usage reports")

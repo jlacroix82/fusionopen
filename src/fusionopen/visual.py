@@ -103,6 +103,19 @@ def record(spec, origin, sample, finish=None, *, commit=None):
     return sid
 
 
+def decode_frame(ffmpeg, clip, ms):
+    # Use the verified bytes only. Disable external references, playlists and network protocols.
+    cmd = [ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "file",
+           "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0", "-max_pixels", "9000000",
+           "-threads", "1", "-ss", f"{ms / 1000:.3f}", "-i", str(clip),
+           "-map", "0:v:0", "-an", "-sn", "-frames:v", "1", "-threads", "1",
+           "-c:v", "png", "-pix_fmt", "rgb24", "-f", "image2pipe", "pipe:1"]
+    result = subprocess.run(cmd, timeout=30, capture_output=True, cwd=clip.parent)
+    if result.returncode or not result.stdout:
+        raise ValueError(f"could not decode a frame at {ms} ms")
+    return result.stdout
+
+
 def sample_file(board, aid, replay, camera, cues, start_ms=0):
     """Take timestamped samples from a linked, integrity-checked video or a single PNG."""
     if type(start_ms) is not int or not 0 <= start_ms <= 3_600_000:
@@ -123,16 +136,7 @@ def sample_file(board, aid, replay, camera, cues, start_ms=0):
         clip.write_bytes(data)
 
         def sample(ms):
-            # Use the verified bytes only. Disable external references, playlists and network protocols.
-            cmd = [ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "file",
-                   "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0", "-max_pixels", "9000000",
-                   "-threads", "1", "-ss", f"{(ms + start_ms) / 1000:.3f}", "-i", str(clip),
-                   "-map", "0:v:0", "-an", "-sn", "-frames:v", "1", "-threads", "1",
-                   "-c:v", "png", "-pix_fmt", "rgb24", "-f", "image2pipe", "pipe:1"]
-            result = subprocess.run(cmd, timeout=30, capture_output=True, cwd=folder)
-            if result.returncode or not result.stdout:
-                raise ValueError(f"could not decode a frame at {ms} ms")
-            return result.stdout, ms, None
+            return decode_frame(ffmpeg, clip, ms + start_ms), ms, None
 
         origin = f"{aid} + {start_ms} ms" if start_ms else aid
         return record(spec, origin, sample)

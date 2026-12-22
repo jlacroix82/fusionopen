@@ -261,6 +261,20 @@ create table if not exists specialists (
   id text primary key, project text not null, name text not null collate nocase, worker text not null,
   kind text not null, instructions text not null, scope text not null, unique(project,name)
 );
+create table if not exists item_decisions (
+  id text primary key, board text not null, item text not null unique, question text not null,
+  options text not null, opened real not null, answer text, closed real, actor text
+);
+create index if not exists item_questions on item_decisions(board,closed);
+create table if not exists specialist_turns (
+  id integer primary key, profile text not null, audience text not null, nonce text not null,
+  job text unique not null, prompt text not null, created real not null, epoch integer not null,
+  unique(profile,audience,nonce)
+);
+create table if not exists specialist_sessions (
+  profile text not null, audience text not null, epoch integer not null default 1,
+  paused integer not null default 0, primary key(profile,audience)
+);
 create table if not exists companion_keys (
   id text primary key, project text not null, binding text not null, label text not null, client text not null,
   scopes text not null, digest text not null unique, created integer not null, expires integer not null,
@@ -273,6 +287,15 @@ create table if not exists companion_media (
   id text primary key, project text not null, artifact text unique not null, title text not null,
   mime text not null, digest text not null, created real not null
 );
+create table if not exists companion_targets (
+  grant_id text primary key, board text, plan text, profile text
+);
+create table if not exists companion_notes (
+  id text primary key, project text not null, binding text not null, author text not null,
+  nonce text not null, created real not null, message text not null, anchor text,
+  reply text, answered real, target text, unique(author,nonce)
+);
+create index if not exists notes_project on companion_notes(project,created);
 create table if not exists companion_log (
   seq integer primary key, project text not null, subject text not null, action text not null,
   target text, created real not null

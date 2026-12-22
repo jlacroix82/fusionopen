@@ -31,6 +31,9 @@ function cpAccess(info) {
       ' · Progress'+g.scopes.map(x=>" · "+esc(x)).join("")+'</p><small>'+esc(cpDate(g.expires))+
       ' expiry · '+esc(g.id.slice(-8))+'</small>'+(state==="Active"?'<div class="actions">'+buttons("revoke",g.id,"Revoke")+'</div>':'')+'</article>';
   }).join("") || '<p>No keys issued yet.</p>';
+  options($("#cp-issue").elements.board,info.rounds.map(b=>[b.board,b.board+" · "+b.worker+" · "+b.state]),"Select a prepared board");
+  options($("#cp-issue").elements.profile,info.advisors.map(s=>[s.id,s.name+" · "+s.worker]),"Select a local API specialist");
+  cpTargets();
   const shared=new Set(info.media.map(m=>m.artifact));
   const files=data.artifacts.filter(a=>a.project===cpSelector.value && a.kind==="evidence" && !shared.has(a.id));
   options($("#cp-publish").elements.artifact,files.map(a=>[a.id,a.name+" · "+a.id.slice(-6)]),"Choose a capture");
@@ -75,7 +78,7 @@ $("#forecast-form").onsubmit=async e=>{
   e.preventDefault();
   const seq=++cpPending, project=cpSelector.value;
   const params=Object.fromEntries(new FormData(e.target));
-  for (const key of ["requests","input_tokens","output_tokens","deadline"]) params[key]=Number(params[key]);
+  for (const key of ["requests","input_tokens","output_tokens","deadline","prefix_tokens"]) params[key]=Number(params[key]);
   $("#forecast-result").textContent="Calculating…";
   try {
     const result=await cpCall("inference",params);
@@ -96,7 +99,7 @@ async function loadCompanion() {
   try {
     const result=await cpCall(cpTab,cpTab==="models"?{hours:Number($("#cp-period").value)}:{});
     if (seq!==cpPending || project!==cpSelector.value) return;
-    ({access:cpAccess,models:cpModels,inference:cpInference,specialists:cpSpecialists})[cpTab](result);
+    ({access:cpAccess,models:cpModels,inference:cpInference,activity:cpActivity,specialists:cpSpecialists})[cpTab](result);
     $("#cp-"+cpTab).hidden=false;
     $("#cp-status").textContent="";
   } catch(error) { $("#cp-status").textContent=error.message; }
@@ -111,10 +114,21 @@ $("#cp-reload").onclick=$("#cp-period").onchange=loadCompanion;
 
 function cpType() {
   const mcp=$("#cp-issue").elements.client.value==="mcp";
+  $("#cp-extra").hidden=mcp;
+  $("#cp-extra").disabled=mcp;
+  for(const b of all("#cp-extra input")) b.checked=false;
+  cpTargets();
   $("#cp-review").hidden=mcp;
   $("#cp-review input").checked=false;
   $("#cp-media-label").textContent=mcp?"List shared capture titles":"View shared captures";
 }
+function cpTargets(){
+  for(const [scope,name] of [["chat","profile"],["control","board"]]){
+    const on=$("#cp-extra input[value="+scope+"]").checked, field=$("#cp-issue").elements[name];
+    field.disabled=!on;field.required=on;field.parentElement.hidden=!on;
+  }
+}
+$("#cp-extra").onchange=cpTargets;
 $("#cp-issue").elements.client.onchange=cpType;
 
 for (const op of ["issue","publish","add"]) {
@@ -177,3 +191,78 @@ $("#cp-queue").onsubmit=async e=>{
   } catch(error) {$("#cp-failure").textContent=error.message;}
   finally {submit.disabled=false;}
 };
+
+function cpActivity(info) {
+  const root=$("#cp-activity"), empty=text=>'<p class="desk-empty">'+text+'</p>';
+  const fields=(name,label,max=400)=>'<label>'+label+'<input name="'+name+'" maxlength="'+max+'" required></label>';
+  const gates=info.pending.map(q=>'<article><small>'+esc(q.board)+' · '+esc(q.item)+'</small><h3>'+esc(q.question)+'</h3><div class="line">'+
+    q.options.map((a,i)=>'<button data-resolve="'+esc(q.id)+'" data-index="'+i+'">'+esc(a)+'</button>').join("")+'</div></article>').join("");
+  const questions=info.backlog.length?'<details><summary>Ask for a decision</summary><form data-desk="ask">'+
+    '<label>Hold this edit<select required name="target">'+info.backlog.map((s,i)=>'<option value="'+i+'">'+esc(s.board+" · "+s.task)+'</option>').join("")+
+    '</select></label>'+fields("question","Question")+'<label>Choices, one per line<textarea name="choices" required rows="3" placeholder="Warm light&#10;Cool light"></textarea></label>'+
+    '<button class="primary">Hold item for decision</button></form></details>':"";
+  const specialist=s=>'<article><div class="between"><strong>'+esc(s.name)+'</strong><small>'+esc(s.worker)+' · '+
+    (s.paused?"Sleeping":s.busy?"In progress":"Idle")+'</small></div><small>'+esc(s.kind==="code"?"Edit · project merge settings apply":"Advice")+' · Session '+s.epoch+'</small>'+
+    s.turns.map(t=>'<details><summary>'+esc(t.prompt.slice(0,100))+' · '+esc(t.status||t.state)+'</summary><p>'+esc(t.prompt)+'</p><pre>'+esc(t.reply||t.job)+'</pre></details>').join("")+
+    (s.busy?"":'<div class="line"><button data-profile="'+esc(s.id)+'" data-session="'+(s.paused?"wake":"sleep")+'">'+(s.paused?"Wake":"Sleep")+'</button>'+
+    '<button data-profile="'+esc(s.id)+'" data-session="reset">New session</button></div>'+
+    (s.paused?"":'<form data-desk="talk" data-profile="'+esc(s.id)+'"><textarea aria-label="Task for '+esc(s.name)+'" name="prompt" rows="2" maxlength="4000" required placeholder="Continue with this specialist"></textarea>'+
+    '<button class="primary">Queue '+(s.kind==="code"?"edit":"question")+'</button></form>'))+'</article>';
+  const messages=info.messages.map(m=>{
+    const a=m.anchor, ref=a?'<small>'+esc(a.title)+' · '+(a.ms/1000).toFixed(3)+' s · '+esc(a.box?("Marked area · "+a.box.map(v=>(v/100).toFixed(1)+"%").join(", ")):"full frame")+
+      ' · '+esc(a.builds.map(b=>b.revision.slice(0,10)).join(", ")||"revision unknown")+' · SHA-256 '+esc(a.digest.slice(0,12))+'</small><button data-cue="'+esc(m.id)+'">View marked frame</button>':"";
+    return '<article><small>'+cpDate(m.created)+'</small>'+ref+'<p>'+esc(m.message)+'</p>'+
+      (m.answered?'<small>Reply · '+esc(m.reply)+'</small>':'<form data-desk="reply" data-note="'+esc(m.id)+'">'+
+       '<label>Response<textarea name="message" required maxlength="1200" rows="2"></textarea></label><label>Also send the reply to a waiting edit<select name="item">'+
+       '<option value="">Reply only</option>'+info.backlog.map(t=>'<option value="'+esc(t.item)+'">'+esc(t.board+" · "+t.task)+'</option>').join("")+
+       '</select></label><button class="primary">Send reply</button></form>')+'</article>';
+  }).join("");
+  root.innerHTML='<div class="columns"><div><section><h2>Needs your decision · '+info.pending.length+'</h2>'+
+    (gates||empty("No open decisions."))+questions+'</section><section><h2>Phone directions</h2>'+
+    (messages||empty("No directions yet."))+'</section><section><h2>Studio activity</h2>'+
+    (info.events.map(e=>'<article><small>'+cpDate(e.at)+' · '+esc(e.studio)+'</small><strong>'+esc(e.kind)+'</strong><p>'+esc(e.detail)+'</p></article>').join("")||empty("No board events."))+
+    '</section></div><aside><section><h2>Specialist conversations</h2><p>Four completed turns carry forward. No slot stays reserved between turns.</p>'+
+    (info.sessions.map(specialist).join("")||empty("Add a profile under Specialists to begin."))+'</section><section><h2>Recent assignments</h2>'+
+    (info.jobs.map(j=>'<article><small>'+cpDate(j.created)+' · '+esc(j.status||j.state)+(j.verified?" · verified":"")+'</small><p>'+esc(j.task)+'</p></article>').join("")||empty("No assignments."))+
+    '</section></aside></div>';
+  async function save(op,params,btn) {
+    if(info.project!==cpSelector.value) return;
+    btn.disabled=true;
+    try {await cpCall(op,params); await loadCompanion();}
+    catch(e){$("#cp-status").textContent=e.message;btn.disabled=false;}
+  }
+  root.onclick=e=>{
+    const d=e.target.dataset;
+    if (d.cue) {
+      const btn=e.target;
+      btn.disabled=true;
+      fetch("/api/companion/mark",{method:"POST",headers:{"content-type":"application/json","x-fusionopen-token":TOKEN},
+        body:JSON.stringify({project:info.project,note:d.cue})}).then(async r=>{
+        if(!r.ok)throw Error("Capture unavailable. Verify publication, the cue and FFmpeg.");
+        const url=URL.createObjectURL(await r.blob()),image=new Image();
+        image.alt="Frame with feedback region";image.onload=image.onerror=()=>URL.revokeObjectURL(url);
+        image.src=url;btn.replaceWith(image);
+      }).catch(e=>{btn.disabled=false;$("#cp-status").textContent=e.message;});
+    }
+    if (d.resolve) {
+      const q=info.pending.find(x=>x.id===d.resolve), answer=q.options[d.index];
+      if(confirm("Record “"+answer+"”? An active board can continue.")) save("answer",{decision:q.id,answer},e.target);
+    }
+    if (d.session && (d.session!=="reset"||confirm("Start a new session? Earlier jobs remain in history.")))
+      save("session",{profile:d.profile,action:d.session},e.target);
+  };
+  root.onsubmit=e=>{
+    e.preventDefault();
+    const f=e.target, d=f.dataset, values=Object.fromEntries(new FormData(f));
+    if(d.desk==="ask"){
+      const {board,item}=info.backlog[values.target];
+      save("ask",{board,item,question:values.question,options:values.choices.trim().split("\n")},e.submitter);
+    } else if(d.desk==="reply"){
+      save("reply",{note:d.note,message:values.message,item:values.item},e.submitter);
+    } else if(d.desk==="talk"){
+      if(!confirm("Queue a new assignment with this specialist?"))return;
+      d.nonce ||= crypto.randomUUID();
+      save("talk",{profile:d.profile,nonce:d.nonce,prompt:values.prompt},e.submitter);
+    }
+  };
+}

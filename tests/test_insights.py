@@ -141,3 +141,50 @@ def test_cli_profile_lifecycle(routes, capsys):
     assert json.loads(capsys.readouterr().out)["totals"]["calls"] == 0
     main(["specialist", "remove", "A", sid])
     assert json.loads(capsys.readouterr().out)["removed"]
+
+def test_specialist_conversation_releases_slot_and_carries_history(routes, monkeypatch):
+    from fusionopen import desk
+    cluster.configure("gpu", 6, 4, 4)
+    sid = insights.create("A", "Analyst", "advisor", "ask", "Explain")["id"]
+    monkeypatch.setattr(engine, "run_worker", lambda *a, **kw: Result("advisor", True, "First reply"))
+    job = desk.talk("A", sid, "First", "m1")
+    assert desk.talk("A", sid, "First", "m1") == job
+    with pytest.raises(ValueError):
+        desk.talk("A", sid, "Second", "m2")
+    with pytest.raises(ValueError):
+        desk.session("A", sid, "sleep")
+    coordinator.perform(coordinator.claim())
+    assert desk.activity("A")["sessions"][0]["turns"][0]["reply"] == "First reply"
+    assert desk.session("A", sid, "sleep")["paused"]
+    with pytest.raises(ValueError):
+        desk.talk("A", sid, "new", "m2")
+    desk.session("A", sid, "wake")
+    rid = desk.talk("A", sid, "new", "m2")["id"]
+    assert "First reply" in coordinator.get(rid)["task"]
+    coordinator.perform(coordinator.claim())
+    assert not desk.session("A", sid, "reset")["turns"]
+    with pytest.raises(ValueError):
+        desk.talk("B", sid, "foreign", "m3")
+
+def test_phone_thread_is_pinned_and_private(routes, monkeypatch):
+    from fusionopen import companion, mobile, desk
+    cluster.configure("gpu", 6, 4, 4)
+    profile = insights.create("A", "Analyst", "advisor", "ask", "Explain")["id"]
+    edit = insights.create("A", "Editor", "editor", "code", "Change")["id"]
+    def phone(name):
+        g = companion.issue("A", "phone", "browser", ["chat"], profile=name)
+        return companion.login(g["key"])[0]
+    with pytest.raises(ValueError):
+        phone(edit)
+    sid = phone(profile)
+    monkeypatch.setattr(engine, "run_worker", lambda *a, **kw: Result("advisor", True, "Private reply"))
+    data = dict(op="ask", prompt="Clarify", nonce="q1")
+    with pytest.raises(ValueError):
+        mobile.act(sid, data | {"profile": edit})
+    assert mobile.act(sid, data) == mobile.act(sid, data)
+    coordinator.perform(coordinator.claim())
+    assert companion.read(sid)["studio"]["chat"]["turns"][0]["reply"] == "Private reply"
+    assert not desk.activity("A")["sessions"][0]["turns"]
+    assert not companion.read(phone(profile))["studio"]["chat"]["turns"]
+    insights.remove("A", profile)
+    assert companion.read(sid)["studio"]["chat"] is None

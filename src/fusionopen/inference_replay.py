@@ -78,6 +78,8 @@ def _wave(name, wave, slots):
                 output_tps=round(fleet.integer(tokens, 10**15) / span, 2) if tokens is not None and span else None,
                 p90_s=round(percentile(succeeded, .9), 3) if succeeded else None,
                 failure_cluster_s=round(median, 2) if repeated else None,
+                sweep=[dict(slots=n, seconds=_simulate(durations, n))
+                       for n in sorted({cap, *(v for v in (8, 32, 64, 128) if v < cap)})],
                 trial_slots=trial, fixed_s=_simulate(durations, cap), trial_s=_simulate(durations, trial),
                 advice=("Inspect timeouts and output limits before a smaller trial" if repeated else
                         "Test a smaller batch and review failures" if risky else "Keep the comparison cap"))

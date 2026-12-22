@@ -700,6 +700,8 @@ def main(argv=None):
     insights.commands(sub)
     from . import inference_cli
     inference_cli.commands(sub)
+    from . import desk
+    desk.commands(sub)
     studio_commands(sub)
     evidence_commands(sub)
     from . import quality

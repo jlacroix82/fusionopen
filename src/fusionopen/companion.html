@@ -31,6 +31,7 @@
     </div>
     <nav aria-label="Project">
       <button data-page="overview">Overview</button>
+      <button id="studio-tab" data-page="studio" hidden>Studio</button>
       <button data-page="captures">Captures</button>
       <button data-page="reviews">Reviews</button>
       <button data-page="models">Models</button>
@@ -41,6 +42,28 @@
       <div class="layout">
         <div><div id="latest"></div><section id="boards"></section></div>
         <div><section id="attention"></section><section id="history"></section></div>
+      </div>
+    </div>
+    <div id="studio" hidden>
+      <div class="row studio-heading"><h2>Studio desk</h2><button id="alerts" class="quiet" hidden>Enable alerts</button></div>
+      <div class="layout">
+        <div><div id="choices"></div><div id="round"></div>
+          <section id="direction-card">
+            <h2>Send a direction</h2><p>Leave a note for the project lead. This queues no model work.</p>
+            <form id="direction-form">
+              <textarea id="direction-text" aria-label="Project direction" maxlength="2000" placeholder="What should change next?" required></textarea>
+              <div class="row"><button type="button" class="quiet dictate" data-input="direction-text">Dictate</button><button class="primary">Send note</button></div>
+            </form>
+          </section>
+          <section id="thread-card">
+            <h2 id="chat-title">Local specialist</h2><div id="chat-history"></div>
+            <form id="chat-form">
+              <textarea id="chat-text" aria-label="Message local specialist" maxlength="4000" placeholder="Ask about the project" required></textarea>
+              <div class="row"><button type="button" class="quiet dictate" data-input="chat-text">Dictate</button><button class="primary">Queue question</button></div>
+            </form>
+          </section>
+        </div>
+        <div id="directions"></div>
       </div>
     </div>
     <div id="captures" hidden>
@@ -61,6 +84,17 @@
     </div>
   </div>
 </main>
+<dialog id="mark-dialog" aria-labelledby="mark-title">
+  <form id="mark-form">
+    <div class="row"><h2 id="mark-title">Mark frame</h2><button type="button" id="mark-close" class="quiet">Cancel</button></div>
+    <p id="mark-ref"></p>
+    <canvas id="mark-canvas" aria-label="Drag to mark a region, or leave the whole frame selected"></canvas>
+    <div class="row"><small id="region">Whole frame</small><button type="button" class="quiet" id="mark-clear">Clear region</button></div>
+    <textarea id="mark-text" aria-label="Frame feedback" required maxlength="2000" placeholder="What should change here?"></textarea>
+    <div class="row"><button type="button" class="quiet dictate" data-input="mark-text">Dictate</button><button class="primary">Send feedback</button></div>
+    <p id="mark-error" role="alert"></p>
+  </form>
+</dialog>
 <dialog id="confirm" aria-labelledby="question">
   <h2 id="question"></h2><p id="reference"></p>
   <div class="row"><button id="cancel">Cancel</button><button id="commit" class="primary">Confirm</button></div>

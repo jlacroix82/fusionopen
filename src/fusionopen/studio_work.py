@@ -41,6 +41,9 @@ def _context(b, worker, item):
                 notes=[(e["kind"], e["item"], e["detail"][:500]) for e in messages[:8]],
                 recent=[(e["kind"], e["item"], e["detail"][:400]) for e in b["events"]
                         if e["kind"] in ("held", "integrated", "replacement")][:8],
+                decision=next((dict(question=q["question"], answer=q["answer"])
+                               for q in b.get("decisions", [])
+                               if item and q["item"] == item["id"] and q["answer"]), None),
                 assigned=item)
 
 

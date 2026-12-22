@@ -283,3 +283,16 @@ pre {background:var(--bg); padding:14px; max-height:420px; overflow:auto; border
   .tree {padding-left:12px}
   .tree:before {left:1px}
 }
+
+#cp-activity article {display:grid;gap:6px;padding:14px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#cp-activity article p {margin:0;white-space:pre-wrap}
+#cp-activity details {margin:10px 0}
+#cp-activity summary {color:var(--accent);cursor:pointer;overflow-wrap:anywhere}
+#cp-activity form {display:grid;gap:10px;margin-top:10px}
+#cp-activity .desk-empty {color:var(--muted)}
+#cp-activity .line {flex-wrap:wrap}
+
+#cp-extra {padding:12px;display:grid;gap:10px;border:1px solid var(--line);border-radius:10px}
+#cp-extra legend {font-weight:600}
+
+#cp-activity article img {width:100%;border-radius:10px}

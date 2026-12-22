@@ -169,3 +169,44 @@ def test_no_extension_based_media_trust(tmp_path):
     path.write_bytes(b"<html>Not for preview</html>")
     with pytest.raises(ValueError):
         c.publish("Demo", artifacts.add("Demo", path, "evidence"), "Not a movie")
+
+@pytest.mark.parametrize("scope", ["choices", "chat", "control", "directions"])
+def test_mobile_scopes_exclude_mcp(scope):
+    with pytest.raises(ValueError):
+        c.issue("Demo", "api", "mcp", [scope])
+
+
+def test_phone_frame_note_has_project_and_grant_boundary(tmp_path):
+    from fusionopen import mobile
+    path = tmp_path / "private-name.png"
+    Image.new("RGB", (40, 24)).save(path)
+    mid = c.publish("Demo", artifacts.add("Demo", path, "evidence"), "Harbor")["id"]
+    sid = browser("directions", "media")
+    data = dict(op="note", message="Reduce glare", nonce="first",
+                anchor=dict(media=mid, ms=0, box=[100, 100, 9000, 8000]))
+    with pytest.raises(PermissionError):
+        mobile.act(browser("media"), data)
+    with pytest.raises(PermissionError):
+        mobile.act(browser("directions"), data)
+    with pytest.raises(ValueError):
+        mobile.act(browser("directions", "media", project="Other"), data)
+    for patch in (dict(ms=1), dict(box=[1, 2, 3, 2]), dict(box=[0, 0, 1, 10001]), dict(file="path")):
+        with pytest.raises(ValueError):
+            mobile.act(sid, data | {"anchor": data["anchor"] | patch})
+    saved = mobile.act(sid, data)
+    assert mobile.act(sid, data) == saved
+    assert len(mobile.inbox("Demo")) == 1
+    assert mobile.frame("Demo", saved["id"]).startswith(b"\x89PNG")
+    with pytest.raises(ValueError):
+        mobile.frame("Other", saved["id"])
+    assert not c.read(browser("directions"))["studio"]["messages"]
+    assert "studio" not in c.read(browser())
+    assert "private-name" not in json.dumps(mobile.inbox("Demo"))
+    with pytest.raises(ValueError):
+        mobile.reply("Other", saved["id"], "leak")
+    mobile.reply("Demo", saved["id"], "Logged")
+    assert not mobile.inbox("Demo")
+    assert c.read(sid)["studio"]["messages"][0]["reply"] == "Logged"
+    c.withdraw("Demo", mid)
+    with pytest.raises(ValueError):
+        mobile.act(sid, data | {"nonce": "next"})

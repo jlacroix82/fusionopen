@@ -96,3 +96,27 @@ dialog::backdrop {background:#030916c9}
   .tiles>div {padding:10px 6px}
   nav button {font-size:12px}
 }
+
+.studio-heading {margin:0 0 18px}
+#studio .layout {align-items:start}
+#studio h2 {line-height:1.35}
+#studio textarea,#mark-dialog textarea {display:block;font:inherit;font-size:16px;line-height:1.5;min-height:98px;width:100%;margin:14px 0;padding:12px;background:var(--bg);border:1px solid #435877;color:var(--ink);border-radius:10px;resize:vertical}
+.choice {border-left:3px solid var(--amber)}
+.choice h2 {margin-top:8px}
+.choice small {color:var(--amber);letter-spacing:.06em}
+.choices {display:flex;gap:9px;flex-wrap:wrap;margin-top:16px}
+.choices button {text-align:left;overflow-wrap:anywhere}
+.exchange {border-top:1px solid var(--line);padding-top:14px;margin-top:14px;white-space:pre-wrap}
+.exchange strong {display:block;margin-top:6px;font-weight:560}
+.exchange .cue {color:var(--mint);font-size:13px}
+.round-action {margin-top:15px;color:var(--mint)}
+#mark-dialog {width:min(92vw,780px);max-height:93dvh;overflow:auto}
+#mark-canvas {touch-action:none;display:block;margin:14px auto 0;border-radius:8px;max-width:100%;max-height:46vh;cursor:crosshair}
+#mark-error {color:var(--amber)}
+button[data-mark] {color:var(--mint)}
+@media(max-width:780px){nav{gap:14px}#studio .layout{display:block}#mark-dialog{padding:16px}#studio .quiet,#mark-dialog .quiet{padding:8px 0}}
+
+@media(max-width:540px) {
+  nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 8px}
+  nav button {white-space:nowrap}
+}

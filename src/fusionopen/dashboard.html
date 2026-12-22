@@ -307,9 +307,11 @@
       <button data-cp="access" aria-pressed="true">Access &amp; sharing</button>
       <button data-cp="models" aria-pressed="false">Model usage</button>
       <button data-cp="inference" aria-pressed="false">Inference</button>
+      <button data-cp="activity" aria-pressed="false">Activity</button>
       <button data-cp="specialists" aria-pressed="false">Specialists</button>
     </div>
     <p id="cp-status" role="status"></p>
+    <div id="cp-activity" hidden></div>
     <div id="cp-access" hidden>
       <div class="columns"><div>
         <section><h2>Connected clients</h2><p>Each key is limited to the selected project. Revoking a key also ends its browser session.</p>
@@ -330,7 +332,15 @@
           <label><input type="checkbox" name="scopes" value="usage"> Model names and measurements</label>
           <label><input type="checkbox" name="scopes" value="media"> <span id="cp-media-label">View shared captures</span></label>
           <label id="cp-review"><input type="checkbox" name="scopes" value="review"> Read and decide completed handoffs</label>
-          <small>No execution, project files, machine controls or merges. Only grant reviews to the person responsible for accepting results.</small>
+          <fieldset id="cp-extra"><legend>Optional phone controls</legend>
+            <label><input type="checkbox" name="scopes" value="directions"> Send directions and mark shared captures</label>
+            <label><input type="checkbox" name="scopes" value="choices"> Answer Studio choices and unblock active edits</label>
+            <label><input type="checkbox" name="scopes" value="chat"> Queue local advice requests</label>
+            <label hidden>Advice specialist<select name="profile" disabled></select></label>
+            <label><input type="checkbox" name="scopes" value="control"> Start or pause one prepared proposal round</label>
+            <label hidden>Prepared round<select name="board" disabled></select></label>
+            <small>Advice and round controls can consume compute. Grant only to a trusted operator. No shell or merge access.</small>
+          </fieldset>
           <div class="actions"><button class="primary">Create access key</button></div>
         </form></section>
         <section><h2>Connection guide</h2>
@@ -355,6 +365,7 @@
           <label>Input tokens each<input type="number" min="1" max="10000000" name="input_tokens" required></label>
           <label>Output tokens each<input type="number" min="1" max="10000000" name="output_tokens" required></label>
           <label>Deadline in seconds<input type="number" min="1" max="86400" name="deadline" required></label>
+          <label>Shared prefix tokens<input type="number" min="0" max="10000000" name="prefix_tokens" value="0" required></label>
           <label>Exact model (optional)<input name="model" maxlength="120" placeholder="All eligible models"></label>
           <button class="primary">Preview</button>
         </form>

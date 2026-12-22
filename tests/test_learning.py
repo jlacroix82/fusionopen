@@ -58,6 +58,54 @@ def test_failed_gate_regression_and_cost(bundle, lab):
         assert doc["reviewed"] == 1 and doc["node_seconds"] == 300 and doc["per_node_hour"] == 0
 
 
+def test_monitor_check_during_verification(linked, monkeypatch):
+    verify = learning._verified
+
+    def checked(src, row):
+        result = verify(src, row)
+        # Reproduce a periodic poll while an expensive artifact check is in flight.
+        with ledger.db(write=True) as db:
+            db.execute("update learning_projects set checked=0 where project='demo'")
+        assert learning.follow_once() == "current"
+        return result
+
+    prior = learning.context("demo")[0]
+    monkeypatch.setattr(learning, "_verified", checked)
+    assert len(learning.dataset("demo")["examples"]) == 2
+    assert learning.record("demo", 1, 2, "lab", 300, "accept")["eligible"]
+    assert learning.link("demo", "lab", linked["id"], previous=prior, follow=True)["reviewed"] == 1
+
+
+@pytest.mark.parametrize("change", ["shared=1", "state='review required'", "updated=updated+1", "follow=0"])
+def test_changed_link_still_blocks_review(linked, monkeypatch, change):
+    verify = learning._verified
+
+    def changed(src, row):
+        result = verify(src, row)
+        with ledger.db(write=True) as db:
+            db.execute(f"update learning_projects set {change}, checked=0 where project='demo'")
+        return result
+
+    monkeypatch.setattr(learning, "_verified", changed)
+    with pytest.raises(ValueError, match="context changed"):
+        learning.record("demo", 1, 2, "lab", 300, "accept")
+    assert learning.recall("demo")["reviewed"] == 0
+
+
+def test_relink_does_not_restore_removed_link(linked, monkeypatch):
+    analyze = learning._analyze
+
+    def unlinked(src, report):
+        result = analyze(src, report)
+        assert learning.unlink("demo")["removed"]
+        return result
+
+    monkeypatch.setattr(learning, "_analyze", unlinked)
+    with pytest.raises(ValueError, match="link changed during verification"):
+        learning.link("demo", "lab", linked["id"], follow=True)
+    assert learning.follow_once() is None
+
+
 def test_evaluator_examples_and_drift(bundle, lab, capsys):
     rid = quality.scan("lab", limits={"cost": {"max": 1}})["id"]
     main(["learn", "link", "demo", "lab", rid])
@@ -155,7 +203,9 @@ def test_tournament_protects_incumbent(monkeypatch):
         metrics={learning.BANK:{"value":v},"time":{"value":t}}
         rows.append(dict(build=n,sha256=str(n),metrics=metrics,failures=quality.failures(rules,metrics)))
     report=dict(experiment="fixture",rules=rules,builds=rows)
-    monkeypatch.setattr(learning,"context",lambda name:(1,report,dict(courses=scores)))
+    checks = iter(range(8))
+    monkeypatch.setattr(learning, "context", lambda name: ({"checked": next(checks), "report": "same"},
+                                                            report, dict(courses=scores)))
     monkeypatch.setattr(learning.evidence,"source",lambda n:None)
     monkeypatch.setattr(learning,"_verified",lambda src,r:True)
     monkeypatch.setattr(learning,"_courses",lambda src,r:scores[str(r["build"])])

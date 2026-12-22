@@ -21,6 +21,14 @@ def _source(db, experiment):
     return quality._digest(list(row)) if row else None
 
 
+def _same_link(before, after):
+    """A routine poll advances checked without revising the evidence or its scope."""
+    if before is None or after is None:
+        return before is after
+    return (before.keys() == after.keys() and
+            all(before[key] == after[key] for key in before.keys() if key != "checked"))
+
+
 def _binding(db, cfg, name):
     row = db.execute("select * from learning_projects where project=?", (name,)).fetchone()
     if not row or name not in cfg.projects or row["binding"] != _scope(cfg, name):
@@ -123,12 +131,12 @@ def link(project, experiment, report_id, *, share=False, follow=False, previous=
     with ledger.db() as db:
         source = _source(db, experiment)
         prior = db.execute("select * from learning_projects where project=?", (project,)).fetchone()
-    require(source and (previous is None or previous == prior), "learning source changed")
+    require(source and (previous is None or _same_link(previous, prior)), "learning source changed")
     data = _analyze(evidence.source(experiment), report)
     with ledger.db(write=True) as db:
+        current = db.execute("select * from learning_projects where project=?", (project,)).fetchone()
         require(_scope(config.load(), project) == scope and _source(db, experiment) == source and
-                db.execute("select * from learning_projects where project=?", (project,)).fetchone() == prior,
-                "learning link changed during verification")
+                _same_link(prior, current), "learning link changed during verification")
         db.execute("insert or replace into learning_projects values(?,?,?,?,?,?,?,?,?,?,?,?)",
                    (project, scope, source, report_id, quality._digest(report["rules"]), quality._encode(data),
                     quality._digest([report_id, data]), int(share), time.time(),
@@ -309,7 +317,7 @@ def record(project, baseline, candidate, worker, seconds, decision):
         current = config.load()
         link_now = _binding(db, current, project)
         target = current.enabled_workers(inference._project(current, project)).get(worker)
-        require(link_now and link_now[0] == row and target and inference.identity(current, target) == route,
+        require(link_now and _same_link(row, link_now[0]) and target and inference.identity(current, target) == route,
                 "learning context changed")
         added = db.execute("insert or ignore into learning_reviews values(?,?,?,?,?,?,?,?,?,?,?,?)",
                            (row["binding"], row["source"], row["contract"], right["sha256"], left["sha256"],
@@ -330,7 +338,7 @@ def dataset(project):
         examples.append(dict(build=entry["build"], split="train" if i < len(rows)*2//3 else "test",
                              measurements=_values(entry, report["rules"]), failures=sorted(entry["failures"]),
                              label="hold" if entry["failures"] else "within_limits"))
-    require(context(project)[0] == row, "learning context changed")
+    require(_same_link(row, context(project)[0]), "learning context changed")
     return dict(schema=1, report=report["id"], rules=report["rules"], examples=examples,
                 purpose="Evaluator calibration only. Numeric thresholds are not human preferences.",
                 one_class=len({r["label"] for r in examples}) < 2, training=False)
@@ -380,7 +388,7 @@ def tournament(project, incumbent, candidates, courses):
         finalists.append(delta)
     options = [d for d in finalists if d["eligible"]]
     best = max(options, key=lambda d: d["metrics"][BANK], default=None)
-    require(context(project)[0] == link_row, "learning context changed")
+    require(_same_link(link_row, context(project)[0]), "learning context changed")
     return dict(screen=result, incumbent=incumbent, finalists=finalists,
                 recommended=best["candidate"] if best else incumbent,
                 decision="owner review" if best else "retain incumbent",

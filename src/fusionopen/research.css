@@ -58,8 +58,10 @@
 .rs .rs-study h3 {margin:0 0 8px}
 .rs-bar {display:grid;grid-template-columns:6em 1fr 4em;font-size:13px;gap:6px;align-items:center;margin:12px 0}
 .rs-bar strong {text-align:right}
-.rs-bar i,.rs-bar b {display:block;height:7px;background:var(--line);border-radius:6px}
-.rs-bar b {background:var(--hi)}
+.rs-bar meter {width:100%;min-width:0;height:14px}
+.rs-bar meter::-webkit-meter-bar {background:var(--line);border:none;border-radius:6px}
+.rs-bar meter::-webkit-meter-optimum-value {background:var(--hi);border-radius:6px}
+.rs-bar meter::-moz-meter-bar {background:var(--hi);border-radius:6px}
 .rs-modes {display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .rs-modes:empty {display:none}
 @media(max-width:600px){.rs-modes{grid-template-columns:1fr}.rs-study{padding:12px}.rs-bar{font-size:12px}}

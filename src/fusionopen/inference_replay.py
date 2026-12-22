@@ -109,7 +109,7 @@ def replay(path, slots=128):
     return evaluate(read(path), slots)
 
 
-def evaluate(data, slots):
+def evaluate(data, slots, *, version=research_study.VERSION):
     if not fleet.integer(slots, 128):
         raise ValueError("choose 1 to 128 slots")
     waves = []
@@ -121,7 +121,7 @@ def evaluate(data, slots):
             raise ValueError(f"trace exceeds {MAX_JOBS} jobs")
         waves.append(item)
     return dict(mode="offline replay", slots=slots, waves=waves, wave_count=len(waves),
-                study=research_study.build(data, waves, slots),
+                study=research_study.build(data, waves, slots, version=version),
                 requests=sum(w["requests"] for w in waves), answered=sum(w["answered"] for w in waves),
                 failed=sum(w["failed"] for w in waves),
                 assumption="Constant recorded durations and outcomes, all jobs available at time zero. "

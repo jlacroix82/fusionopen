@@ -306,6 +306,21 @@ create table if not exists research_studies (
   digest text not null, recorded real not null, summary text not null,
   primary key(project, binding, worker, route, digest)
 );
+create table if not exists learning_projects (
+  project text primary key, binding text not null, source text not null, report text not null,
+  contract text not null, data text not null, checksum text not null, shared integer not null, updated real not null,
+  follow integer not null, checked real, state text not null
+);
+create table if not exists learning_nights (
+  night text not null, binding text not null, source text not null, contract text not null,
+  summary text not null, primary key(night,binding,source,contract)
+);
+create table if not exists learning_reviews (
+  binding text not null, source text not null, contract text not null, candidate text not null,
+  baseline text not null, report text not null, worker text not null, model text not null,
+  route text not null, accepted integer not null, node_seconds integer not null, recorded real not null,
+  primary key(binding,source,contract,candidate)
+);
 create table if not exists research_proposals (
   id text primary key, score integer not null, minutes integer not null, gib integer not null,
   hypothesis text not null, metric text not null, created real not null, withdrawn integer default 0

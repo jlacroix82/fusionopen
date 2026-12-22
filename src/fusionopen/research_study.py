@@ -7,11 +7,12 @@ import heapq
 import json
 import math
 import re
+import statistics
 from datetime import datetime
 
 from . import fleet
 
-VERSION = 1
+VERSION = 2
 DEADLINES = (30, 60, 90, 120, 180, 240, 360, 600, 720)
 MIN_WAVES = 12
 
@@ -24,15 +25,15 @@ def _change(before, after):
     return round(100 * (after - before) / before, 3) if before else None
 
 
-def _launch(durations, capacity, spacing, grace=0):
-    """All available at zero. Start each job on the first available slot."""
+def _launch(durations, capacity, spacing, grace=0, offsets=None):
+    """Respect release times, spacing and the first available slot in claim order."""
     pool = [0] * min(capacity, len(durations))
     if grace:
         pool[-2:] = [grace, grace]
     ready = end = 0
     starts = []
-    for duration in durations:
-        start = max(ready, pool[0])
+    for i, duration in enumerate(durations):
+        start = max(ready, pool[0], offsets[i] if offsets is not None else 0)
         starts.append(start)
         heapq.heapreplace(pool, start + duration)
         end = max(end, start + duration)
@@ -40,11 +41,13 @@ def _launch(durations, capacity, spacing, grace=0):
     return starts, end
 
 
-def _check(durations, capacity, spacing, starts, end, grace=0):
+def _check(durations, capacity, spacing, starts, end, grace=0, offsets=None):
     """Reconstruct start times independently with a sorted list of completion events."""
     busy = [grace, grace] if grace else []
     earliest = 0
-    for duration, actual in zip(durations, starts, strict=True):
+    for i, (duration, actual) in enumerate(zip(durations, starts, strict=True)):
+        if offsets is not None:
+            earliest = max(earliest, offsets[i])
         del busy[:bisect.bisect_right(busy, earliest)]
         if len(busy) >= capacity:
             earliest = busy.pop(0)
@@ -77,13 +80,15 @@ def _probe(starts, durations, slots, arrival):
     return available[0] - arrival
 
 
-def _scenario(batches, slots, reserve, spacing, grace=0):
+def _scenario(batches, slots, reserve, spacing, grace=0, offsets=None):
     capacity = slots - reserve
     spans, peaks = [], []
-    waits = {seconds: [] for seconds in (1, 5, 10, 30, 60)}
-    for durations in batches:
-        starts, end = _launch(durations, capacity, spacing, grace)
-        _check(durations, capacity, spacing, starts, end, grace)
+    moments = (1, 5, 10, 30, 60) if offsets is None else (1, 5, 10, 30, 45, 60, 90, 120)
+    waits = {seconds: [] for seconds in moments}
+    for index, durations in enumerate(batches):
+        times = offsets[index] if offsets is not None else None
+        starts, end = _launch(durations, capacity, spacing, grace, times)
+        _check(durations, capacity, spacing, starts, end, grace, times)
         spans.append(end)
         peaks.append(_burst(starts))
         for seconds, bucket in waits.items():
@@ -91,18 +96,18 @@ def _scenario(batches, slots, reserve, spacing, grace=0):
     return sum(spans), _p(spans, 95), _p(peaks, 95), {str(t): _p(v, 95) for t, v in waits.items()}
 
 
-def _compare(batches, slots):
+def _compare(batches, slots, offsets=None):
     """Separate batch-only cost and independent synthetic priority probes."""
-    base, p95, peak, waits = _scenario(batches, slots, 0, 0)
+    base, p95, peak, waits = _scenario(batches, slots, 0, 0, offsets=offsets)
     rows = []
     grid = [(n, 0, 0) for n in (1, 2, 4, 8) if n < slots] + [(0, n, 0) for n in (5, 10, 20, 50)]
     if slots > 2:
         grid.extend((0, spacing, grace) for spacing in (0, 10, 20, 50) for grace in (3, 7, 12, 20))
     for reserve, spacing, grace in grid:
-        total, tail, burst, trial = _scenario(batches, slots, reserve, spacing, grace * 1000)
+        total, tail, burst, trial = _scenario(batches, slots, reserve, spacing, grace * 1000, offsets)
         budget = bool(base and p95 and base * 100 >= total * 95 and tail * 100 <= p95 * 105)
         early = bool(waits["1"] and trial["1"] * 4 <= waits["1"] * 3 and trial["5"] <= waits["5"])
-        guard = all(trial[t] <= 1.05 * waits[t] for t in ("10", "30", "60"))
+        guard = all(trial[t] <= 1.05 * waits[t] for t in waits if int(t) >= 10)
         rows.append(dict(reserve=reserve, spacing_ms=spacing, grace_s=grace, p95_ms=tail,
                          peak_starts=burst, waits=trial, passes=budget and early and guard and burst * 5 <= peak * 4,
                          throughput_pct=_change(total, base), p95_change_pct=_change(p95, tail),
@@ -126,10 +131,19 @@ def _deadlines(samples):
 
 def _trial(waves, slots):
     def measure(group):
-        samples = [item for batch in group for item in batch]
-        full = [[ms for ms, _ in b] for b in group if len(b) >= slots]
-        return dict(waves=len(group), deadlines=_deadlines(samples),
-                    burst=_compare(full, slots) if full else None)
+        samples = [item for row in group for item in row["jobs"]]
+        complete = [r for r in group if len(r["jobs"]) >= slots]
+        full = [[ms for ms, _ in r["jobs"]] for r in complete]
+        result = dict(waves=len(group), deadlines=_deadlines(samples),
+                      burst=_compare(full, slots) if full else None)
+        if full and "offsets" in complete[0]:
+            from . import research_timing
+            offsets = [r["offsets"] for r in complete]
+            recorded = _compare(full, slots, offsets)
+            recorded.update(span_ms=statistics.median(x[-1] for x in offsets),
+                            feedback=research_timing.simulate(complete, slots))
+            result["recorded"] = recorded
+        return result
 
     # Split before selecting parameters. The last third never affects selection.
     split = len(waves) * 2 // 3
@@ -150,6 +164,12 @@ def _trial(waves, slots):
     if choice is not None and late and late["waves"] >= 4:
         repeat = late["scenarios"][choice]["passes"]
     selected.update(scenario=choice, spacing_repeated=repeat)
+    # Check the same burst pick against observed timing. Never reselect on later outcomes.
+    if "recorded" in train or "recorded" in test:
+        realistic = None
+        if choice is not None and repeat is not None:
+            realistic = all(g["recorded"]["scenarios"][choice]["passes"] for g in (train, test))
+        selected["recorded_repeated"] = realistic
     return dict(calibration=train, holdout=test, selected=selected)
 
 
@@ -217,10 +237,14 @@ def _findings(trials, ordered, incident, totals):
     else:
         findings.append(dict(kind="pacing", verdict="hold", title="No launch interval qualified",
             test="Compare background queue depth with foreground arrivals on a larger matched sample."))
+    if "recorded" in trials["holdout"] and choice["scenario"] is not None:
+        if not choice.get("recorded_repeated"):
+            findings[-1].update(verdict="hold", title="Burst proposal lacks recorded-timing support",
+                                test="Keep current scheduling. Check priority arrivals during saturation and measure first-token delay.")
     return findings
 
 
-def build(data, waves, slots):
+def build(data, waves, slots, *, version=VERSION):
     """Accept only validated replay waves. Retain aggregates, never prompts, labels or job IDs."""
     rows = []
     for i, (source, summary) in enumerate(zip(data.values(), waves, strict=True)):
@@ -232,6 +256,11 @@ def build(data, waves, slots):
         rows.append(dict(jobs=jobs, route=_route(source.get("mode")), peak=summary["peak"], decodes=decodes,
                          index=i + 1, failed=summary["failed"], cluster_s=summary["failure_cluster_s"],
                          late=max(j[2] for j in source["jobs"]) > summary["elapsed_s"] + .15))
+        if version >= 2:
+            from . import research_timing
+            claims = sorted(round(j[1] * 1000) for j in source["jobs"])
+            rows[-1].update(offsets=[x - claims[0] for x in claims],
+                            telemetry=research_timing.samples(source, claims[0]))
     totals = _group(rows, slots)
     if totals["answered"] != sum(w["answered"] for w in waves) or totals["failed"] != sum(w["failed"] for w in waves):
         raise ValueError("outcome totals disagree")
@@ -248,18 +277,22 @@ def build(data, waves, slots):
     incident = dict(wave=worst["index"], failures=worst["failed"], requests=len(worst["jobs"]),
                     route=worst["route"], cluster_s=worst["cluster_s"]) if worst["failed"] else None
     ordered = _ordered(data)
-    fingerprint = hashlib.sha256(json.dumps([VERSION, slots, ordered, rows], sort_keys=True,
+    fingerprint = hashlib.sha256(json.dumps([version, slots, ordered, rows], sort_keys=True,
                                              separators=(",", ":")).encode()).hexdigest()
-    trials = _trial([r["jobs"] for r in rows], slots) if len(rows) >= MIN_WAVES else None
+    trials = _trial(rows, slots) if len(rows) >= MIN_WAVES else None
     route_trials = {}
     if len(cohorts) > 1 and ordered:
         for name, cohort in cohorts.items():
             if cohort["waves"] >= MIN_WAVES:
-                route_trials[name] = _trial([r["jobs"] for r in rows if r["route"] == name], slots)
+                route_trials[name] = _trial([r for r in rows if r["route"] == name], slots)
     if trials and not ordered:
         trials["selected"] = dict(deadline=None, repeated=None, scenario=None, spacing_repeated=None)
-    return dict(version=VERSION, digest=fingerprint, slots=slots, totals=totals, cohorts=cohorts,
-                assumption="All batch jobs ready at zero, recorded durations fixed. Batch costs exclude probes. "
+    method = ("Recorded timing uses each claim offset as the earliest possible start. Burst timing makes all "
+              "jobs ready at zero. Durations and claim order stay fixed. Probes are two one-second priority "
+              "requests. Wait ends when both start. Batch costs exclude probes. Observed claims already reflect "
+              "scheduling. A replay cannot measure live first-token delay or output quality.")
+    return dict(version=version, digest=fingerprint, slots=slots, totals=totals, cohorts=cohorts,
+                assumption=method if version >= 2 else "All batch jobs ready at zero, recorded durations fixed. Batch costs exclude probes. "
                            "Wait is the p95 delay until both synthetic one-second priority requests start, "
                            "arriving together at 1, 5, 10, 30 or 60 seconds in separate full-wave replays. "
                            "This does not measure live time to first token or output quality.",
@@ -326,7 +359,7 @@ def verify(project, path):
     info = findings(project)
     if not info:
         raise ValueError("no current study to verify")
-    compared = inference_replay.replay(path, info["slots"])["study"]
+    compared = inference_replay.evaluate(inference_replay.read(path), info["slots"], version=info["version"])["study"]
     saved = {k: v for k, v in info.items() if k not in ("history", "recorded", "follow")}
     if compared != saved:
         raise ValueError("trace does not reproduce the saved research results")
@@ -349,6 +382,11 @@ def compact(report):
             if baseline:
                 out["validation"] = baseline["scenarios"][i]
                 out["baseline_waits"] = baseline["waits"]
+        if real := t["holdout"].get("recorded"):
+            out["recorded"] = dict(waves=real["waves"], span_ms=real["span_ms"],
+                                   waits=real["waits"], feedback=real["feedback"])
+            if i is not None:
+                out["recorded"]["trial"] = real["scenarios"][i]
         return out
     if info["trials"]:
         fields["trials"] = selected(info["trials"])

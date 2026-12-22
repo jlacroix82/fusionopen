@@ -10,6 +10,46 @@ start downloads, promote models or allocate an RTX card. A reservation records a
 hypothetical cost in FusionOpen's ledger. It provides no right to use any hardware.
 The independent lab watchdog remains responsible for live cancellation and recovery.
 
+## Recorded timing in 0.23
+
+Open **Research → Compare** and choose **Recorded claims**. This preserves the offset
+of each claim from the first claim, rounded to milliseconds. No job starts before
+its offset. The launch order and recorded durations stay fixed. Check the same
+policy under **All jobs ready at once** to see the effect of removing those offsets.
+Claims already include scheduling delays. The evidence cannot establish when the
+requests were first ready, how the engine would have responded to a different
+policy, or what a live user would experience.
+
+The burst pick still comes from the first two thirds of ordered waves. A proposal
+needs support on the later burst waves and on both recorded groups to reach review.
+The recorded comparison adds arrivals at 45, 90 and 120 seconds to check the middle
+and tail of busy batches. An early wait of zero leaves no reduction to demonstrate.
+Each split shows statistics for full waves only in the launch comparison.
+
+A followed 0.22 study upgrades on its next successful check of the original prefix.
+Older single imports keep their original assumptions until explicitly reimported.
+Verification of either version uses its own method.
+
+### Adaptive admission simulation
+
+Optional Swarm `h` samples have seven numeric fields in this order. Elapsed seconds,
+worker count, engine running, engine waiting, rolling decode rate, cumulative decode
+count and cache percentage. Invalid or absent samples disable this comparison for
+the affected wave. The simulator uses the recorded sample clock and assumes no
+admission between samples. The two simulated policies share the same running count,
+claim offsets, queue, cache and service durations. Each pauses while any request
+waits or cache occupancy reaches 92%. Both limit new starts by engine headroom and
+free simulated slots. The reference releases all eligible work up to that limit.
+The adaptive alternative starts at one, doubles its allowance after a clear sample,
+and resets it after congestion, a gap over 2.5 seconds, cache at 85%, or a rate
+drop greater than 25%. This tests a conservative hypothesis offline.
+
+Only pairs that can launch all jobs by the last sample count toward modeled
+throughput and p95 peak starts per sample. The view reports coverage and incomplete
+pairs. Fixed historical readings can bias this estimate. A waiting request during
+a long gap indicates overlap and does not prove the cause. See [engineering
+outcomes](LEARNING.md) for the independent quality checks.
+
 ## Offline studies in 0.22
 
 The research observer and the offline study can run independently. Both work

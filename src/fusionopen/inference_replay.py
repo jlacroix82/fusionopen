@@ -7,9 +7,12 @@ import math
 import re
 from pathlib import Path
 
-from . import fleet
+from . import fleet, research_study
 
 MAX_BYTES = 8 * 1024 * 1024
+MAX_WAVES = 1024
+MAX_JOBS = 100_000
+PREVIEW = 16
 
 
 def percentile(values, fraction):
@@ -85,10 +88,11 @@ def _wave(name, wave, slots):
                         "Test a smaller batch and review failures" if risky else "Keep the comparison cap"))
 
 
-def replay(path, slots=128):
-    if not fleet.integer(slots, 128):
-        raise ValueError("choose 1 to 128 slots")
-    with Path(path).open("rb") as stream:
+def read(path):
+    source = Path(path)
+    if not source.is_file():
+        raise ValueError("choose a regular trace file")
+    with source.open("rb") as stream:
         raw = stream.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise ValueError("trace exceeds 8 MiB")
@@ -96,11 +100,40 @@ def replay(path, slots=128):
         data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique)
     except (RecursionError, UnicodeError, json.JSONDecodeError):
         raise ValueError("invalid trace JSON") from None
-    if not isinstance(data, dict) or not 1 <= len(data) <= 256:
-        raise ValueError("expected a map of 1 to 256 waves")
-    waves = [_wave(k, v, slots) for k, v in data.items()]
-    return dict(mode="offline replay", slots=slots, waves=waves,
+    if not isinstance(data, dict) or not 1 <= len(data) <= MAX_WAVES:
+        raise ValueError(f"expected a map of 1 to {MAX_WAVES} waves")
+    return data
+
+
+def replay(path, slots=128):
+    return evaluate(read(path), slots)
+
+
+def evaluate(data, slots):
+    if not fleet.integer(slots, 128):
+        raise ValueError("choose 1 to 128 slots")
+    waves = []
+    count = 0
+    for key, record in data.items():
+        item = _wave(key, record, slots)
+        count += item["requests"]
+        if count > MAX_JOBS:
+            raise ValueError(f"trace exceeds {MAX_JOBS} jobs")
+        waves.append(item)
+    return dict(mode="offline replay", slots=slots, waves=waves, wave_count=len(waves),
+                study=research_study.build(data, waves, slots),
                 requests=sum(w["requests"] for w in waves), answered=sum(w["answered"] for w in waves),
                 failed=sum(w["failed"] for w in waves),
                 assumption="Constant recorded durations and outcomes, all jobs available at time zero. "
                            "Trial times do not predict recovered answers or verified work.")
+
+
+def preview(summary, *, shared=False):
+    """Bound the plan payload. Keep a stable, numbered sample of the highest failure counts."""
+    waves = summary["waves"]
+    selected = list(enumerate(waves, 1))
+    if len(waves) > PREVIEW:
+        selected = sorted(selected, key=lambda item: -item[1]["failed"])[:PREVIEW]
+    return {k: v for k, v in summary.items() if k not in ("study", "study_key", "waves")} | dict(
+        wave_count=len(waves), waves=[row | {"number": index, "wave": f"Wave {index}" if shared else row["wave"]}
+                                      for index, row in selected])

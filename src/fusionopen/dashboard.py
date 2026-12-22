@@ -97,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/":
                 html = resources.files("fusionopen").joinpath("dashboard.html").read_text(encoding="utf-8")
                 return self._send(200, html.replace("__TOKEN__", TOKEN).encode(), "text/html; charset=utf-8")
-            if path in ("/dashboard.css", "/dashboard.js", "/companion_owner.js", "/inference.js", "/inference.css", "/research.js"):
+            if path in ("/dashboard.css", "/dashboard.js", "/companion_owner.js", "/inference.js", "/inference.css", "/research.js", "/research.css"):
                 data = resources.files("fusionopen").joinpath(path[1:]).read_bytes()
                 return self._send(200, data, "text/css" if path.endswith("css") else "text/javascript")
             if path == "/api/state":
@@ -161,7 +161,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/companion/"):
                 from . import companion, desk, inference, insights, mobile, research
                 if path == "/api/companion/research":
-                    return self._send(200, research.status())
+                    return self._send(200, research.status(body.get("project")))
                 if path == "/api/companion/mark":
                     return self._send(200, mobile.frame(**body), "image/png")
                 methods = {"access": companion.owner, "issue": companion.issue, "revoke": companion.revoke,

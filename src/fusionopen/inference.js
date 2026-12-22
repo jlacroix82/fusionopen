@@ -38,8 +38,9 @@ function inferencePanel(plan,usage) {
   }
   const a=plan.replay;
   const archive=!a?"":'<section class="ip-archive"><div class="ip-tag">Offline replay · '+e(a.worker)+'</div>'+
-    '<h2>Recorded workloads</h2><p>'+n(a.waves.length)+' batches · '+n(a.answered)+' answers · '+n(a.failed)+' failures</p>'+
+    '<h2>Recorded workloads</h2><p>'+n(a.wave_count??a.waves.length)+' batches · '+n(a.answered)+' answers · '+n(a.failed)+' failures</p>'+
     '<small>Bars show responses received. Quality requires a separate check.</small>'+
+    (a.wave_count>a.waves.length?'<p>Showing '+n(a.waves.length)+' waves ranked by failures. Research covers all '+n(a.wave_count)+' waves.</p>':'')+
     a.waves.map(b=>'<details><summary><span>'+e(b.wave)+'</span><progress aria-label="Answers" max="'+b.requests+
       '" value="'+b.answered+'"></progress><b>'+n(b.answered)+' / '+n(b.requests)+'</b></summary>'+
       (b.sweep||[]).map(t=>row("Fixed replay · "+n(t.slots)+" slots",n(t.seconds," s"))).join("")+

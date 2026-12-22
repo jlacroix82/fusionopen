@@ -269,7 +269,11 @@ def mcp_report(token, kind, hours=24):
         g = authorize(db, token, MCP, need=None if kind == "status" else kind)
         project = g["project"]
         if kind == "usage":
-            return _usage(db, project, hours)
+            from . import research_study
+            result = _usage(db, project, hours)
+            if "research" in result:
+                result["research"] = research_study.compact(result["research"])
+            return result
         if kind == "media":
             return dict(project=project, captures=_catalog(db, project))
         if kind == "status":

@@ -105,7 +105,7 @@ function paint(d) {
     when(r.finished)+' · '+esc(r.id.slice(-6))+'</small></div>'+badge(r.status)+'</article>').join("")||'<p>No completed runs yet.</p>'));
   if (d.studio) paintStudio(d.studio);
   if (d.usage) render("metrics",usage(d.usage));
-  render("research",d.usage?.research?researchPanel(d.usage.research):"");
+  if(d.usage?.research)drawResearch(el("research"),d.usage.research);else render("research","");
   const forecast=d.usage?.inference;
   render("inference",forecast?inferencePanel(forecast,d.usage):"");
   if (d.pending) render("pending",d.pending.map(review).join("")||"<p>All results reviewed.</p>");

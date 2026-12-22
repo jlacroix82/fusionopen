@@ -77,16 +77,27 @@ def configure(project, policy="local-only", *, offers=(), budget=0, share=False,
     return dict(project=project, policy=policy, advisory=True, shared=share, offers=list(quotes))
 
 
-def save_replay(project, worker, path, slots=128):
+def save_replay(project, worker, path, slots=128, *, follow=False):
+    from . import research_source
     cfg = config.load()
     p = _project(cfg, project)
     w = _workers(cfg, p).get(worker)
     if not w or not w.pool or not _local(cfg.providers[w.provider]):
         raise ValueError("choose an allowed pooled loopback API worker")
-    summary = inference_replay.replay(path, slots)
+    source = research_source.pin(path) if follow else None
+    data = inference_replay.read(source[0] if source else path)
+    summary = inference_replay.evaluate(data, slots)
+    prefix = research_source.prefix(data) if source else None
+    scope, route, recorded = binding(p), identity(cfg, w), time.time()
     with ledger.db(write=True) as db:
-        db.execute("insert or replace into inference_replays values(?,?,?,?,?,?)",
-                   (project, binding(p), worker, identity(cfg, w), time.time(), json.dumps(summary)))
+        research_source.save(db, project, scope, worker, route, summary, recorded)
+        db.execute("delete from research_sources where project=?", (project,))
+        if source:
+            if research_source.pin(source[0]) != source:
+                raise ValueError("trace changed during import")
+            db.execute("insert into research_sources values(?,?,?,?,?,?,?,?,?,?,?)",
+                       (project, scope, worker, route, str(source[0]), slots, len(data), prefix, source[1],
+                        "current", recorded))
     return dict(project=project, worker=worker, waves=len(summary["waves"]),
                 requests=summary["requests"], answered=summary["answered"], failed=summary["failed"])
 
@@ -96,6 +107,8 @@ def clear(project):
     with ledger.db(write=True) as db:
         db.execute("delete from inference_settings where project=?", (project,))
         db.execute("delete from inference_replays where project=?", (project,))
+        db.execute("delete from research_studies where project=?", (project,))
+        db.execute("delete from research_sources where project=?", (project,))
     return {"project": project, "policy": "local-only", "shared": False}
 
 
@@ -157,7 +170,8 @@ def snapshot(db, cfg, project, *, shared=False, policy=None, **params):
                 continue
             references.append(cost)
         if replay and replay["worker"] == name and replay["route"] == route:
-            archive = json.loads(replay["summary"]) | {"worker": name, "recorded": replay["recorded"]}
+            archive = inference_replay.preview(json.loads(replay["summary"]), shared=shared)
+            archive.update(worker=name, recorded=replay["recorded"])
         if w.pool:
             pool = pools.get(w.pool, {"name": w.pool})
             block = cluster.blocked(pools, {w.pool: w.units}, task["lane"])

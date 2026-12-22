@@ -407,7 +407,8 @@ class Runner(threading.Thread):
         self.stop_event = threading.Event()
 
     def run(self):
-        from . import briefing, research
+        from . import briefing, research, research_source
+        refresher = None
         active = []
         next_digest = 0
         while not self.stop_event.is_set():
@@ -433,4 +434,7 @@ class Runner(threading.Thread):
                     research.tick()
                 except Exception as exc:
                     audit.log("research_error", error=type(exc).__name__)
+                if refresher is None or not refresher.is_alive():
+                    refresher = threading.Thread(target=research_source.background, daemon=True)
+                    refresher.start()
             self.stop_event.wait(1)

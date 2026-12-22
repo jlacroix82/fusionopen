@@ -10,6 +10,7 @@ import json
 import secrets
 import shutil
 import subprocess
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, quote, urlparse
@@ -84,9 +85,30 @@ class Handler(BaseHTTPRequestHandler):
         data = payload if isinstance(payload, bytes) else json.dumps(payload, default=str).encode()
         self.send_response(code)
         self.send_header("content-type", ctype)
+        self.send_header("content-length", str(len(data)))
         self.send_header("cache-control", "no-store")
         self.end_headers()
         self.wfile.write(data)
+
+    def _reject_token(self):
+        # Reply before touching the body. Closing with unread POST data can
+        # reset the connection on Windows and hide the 403 from the client.
+        self.close_connection = True
+        self._send(403, {"error": "bad token"})
+        deadline = time.monotonic() + 0.2
+        try:
+            remaining = int(self.headers.get("content-length") or 0)
+            while 0 < remaining <= 1_000_000:
+                wait = deadline - time.monotonic()
+                if wait <= 0:
+                    break
+                self.connection.settimeout(wait)
+                chunk = self.rfile.read1(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (OSError, ValueError):
+            pass  # Discard only. Never parse or dispatch a rejected request.
 
     def log_message(self, *a):
         pass
@@ -149,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
                 shutil.copyfileobj(stream, self.wfile)
             return
         if self.headers.get("x-fusionopen-token") != TOKEN:
-            return self._send(403, {"error": "bad token"})
+            return self._reject_token()
         path = urlparse(self.path).path
         try:
             n = int(self.headers.get("content-length") or 0)

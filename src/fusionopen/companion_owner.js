@@ -94,12 +94,14 @@ async function loadCompanion() {
     button.setAttribute("aria-pressed",String(button.dataset.cp===cpTab));
     $("#cp-"+button.dataset.cp).hidden=true;
   });
-  $("#cp-status").textContent=project?"Loading…":"Choose a registered project first.";
-  if (!project) return;
+  const ready=project||cpTab==="research";
+  $("#cp-status").textContent=ready?"Loading…":"Choose a registered project first.";
+  if (!ready) return;
   try {
     const result=await cpCall(cpTab,cpTab==="models"?{hours:Number($("#cp-period").value)}:{});
     if (seq!==cpPending || project!==cpSelector.value) return;
-    ({access:cpAccess,models:cpModels,inference:cpInference,activity:cpActivity,specialists:cpSpecialists})[cpTab](result);
+    ({access:cpAccess,models:cpModels,inference:cpInference,
+      research:report=>{$("#cp-research").innerHTML=researchPanel(report);},activity:cpActivity,specialists:cpSpecialists})[cpTab](result);
     $("#cp-"+cpTab).hidden=false;
     $("#cp-status").textContent="";
   } catch(error) { $("#cp-status").textContent=error.message; }

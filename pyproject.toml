@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fusionopen"
-version = "0.20.0"
+version = "0.21.0"
 description = "Local multi-agent harness: route tasks across your agent CLIs, API keys and local models, Copilot Fusion-style."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["PyYAML>=6", "segno>=1.6,<2"]
+dependencies = ["PyYAML>=6", "segno>=1.6,<2", "tzdata>=2024.1"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.2"]

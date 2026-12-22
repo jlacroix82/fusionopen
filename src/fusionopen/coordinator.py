@@ -407,7 +407,7 @@ class Runner(threading.Thread):
         self.stop_event = threading.Event()
 
     def run(self):
-        from . import briefing
+        from . import briefing, research
         active = []
         next_digest = 0
         while not self.stop_event.is_set():
@@ -429,4 +429,8 @@ class Runner(threading.Thread):
                     briefing.daily()
                 except Exception as exc:
                     audit.log("briefing_error", error=type(exc).__name__)
+                try:
+                    research.tick()
+                except Exception as exc:
+                    audit.log("research_error", error=type(exc).__name__)
             self.stop_event.wait(1)

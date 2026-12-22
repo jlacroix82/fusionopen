@@ -296,6 +296,25 @@ create table if not exists companion_notes (
   reply text, answered real, target text, unique(author,nonce)
 );
 create index if not exists notes_project on companion_notes(project,created);
+create table if not exists research_proposals (
+  id text primary key, score integer not null, minutes integer not null, gib integer not null,
+  hypothesis text not null, metric text not null, created real not null, withdrawn integer default 0
+);
+create table if not exists research_reservations (
+  id text primary key references research_proposals(id), night text not null,
+  started real not null, expires real not null, gib integer not null, node_minutes integer not null,
+  state text not null, fingerprint text not null
+);
+create unique index if not exists one_shadow on research_reservations(state) where state='shadow';
+create table if not exists research_nights (
+  night text primary key, summary text not null, report text, qualified integer default 0
+);
+create table if not exists research_sharing (
+  project text primary key, binding text not null
+);
+create table if not exists research_snapshot (
+  id integer primary key check(id=1), sampled real not null, summary text not null, candidates text not null
+);
 create table if not exists companion_log (
   seq integer primary key, project text not null, subject text not null, action text not null,
   target text, created real not null

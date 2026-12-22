@@ -14,6 +14,9 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Continuous evaluation in 0.23.** [Track verified improvements per node-hour](LEARNING.md).
+  Compare recorded and simultaneous starts, review regressions, screen candidates on matched
+  courses and build a local evaluation dataset without changing live schedules or model weights.
 - **Full-run research in 0.22.** [Compare dispatch policies and timeout costs](RESEARCH.md#offline-studies-in-022)
   on completed Swarm traces. Cross-check the result on later waves, inspect different routes
   and optionally follow a growing export. The planner keeps live limits unchanged.
@@ -113,8 +116,8 @@ The executable has the owner dashboard built in. Use the Python wheel with
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.22.0-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.22.0-py3-none-any.whl    # Windows
+pip install fusionopen-0.23.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.23.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,

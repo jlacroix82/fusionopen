@@ -59,12 +59,19 @@ def _load(row):
     if not _bound(row):
         return "route changed", None
     path, stamp = pin(row["path"])
-    if stamp == row["stamp"] and row["state"] == "current":
+    # Upgrade only a followed source after checking the original full prefix.
+    from . import research_study
+    with ledger.db() as db:
+        saved = db.execute("""select json_extract(summary,'$.version') from research_studies
+            where project=? and binding=? and worker=? and route=? order by recorded desc,rowid desc limit 1""",
+            (row["project"], row["binding"], row["worker"], row["route"])).fetchone()
+    upgrade = bool(saved and saved[0] < research_study.VERSION)
+    if not upgrade and stamp == row["stamp"] and row["state"] == "current":
         return "current", None
     data = inference_replay.read(path)
     if len(data) < row["waves"] or prefix(data, row["waves"]) != row["prefix"]:
         return "history changed", None
-    if len(data) == row["waves"]:
+    if len(data) == row["waves"] and not upgrade:
         return "current", (stamp, row["prefix"], None)
     summary = inference_replay.evaluate(data, row["slots"])
     if pin(path)[1] != stamp:
@@ -114,3 +121,8 @@ def background():
         refresh()
     except Exception as exc:
         audit.log("research_source_error", error=type(exc).__name__)
+    try:
+        from . import learning
+        learning.follow_once()
+    except Exception as exc:
+        audit.log("learning_refresh_error", error=type(exc).__name__)

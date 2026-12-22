@@ -131,6 +131,12 @@ def _finalize(db, now):
         report.pop("hours", None)
         report["timeline"] = _monitor(summary, window)["hours"]
         report["earlier"] = summary.get("earlier", summary["samples"])
+        # Never change the observation decision or delay a report if an optional link is stale.
+        from . import learning
+        try:
+            learning.morning(db, row["night"], window["start"], window["end"])
+        except (OSError, ValueError):
+            report["learning_unavailable"] = True
         db.execute("update research_nights set report=?,qualified=? where night=? and report is null",
                    (ledger.dumps(report), int(qualified), row["night"]))
 
@@ -233,6 +239,9 @@ def status(project=None):
             cfg = config.load()
             if project in cfg.projects and (study := research_study.read(db, cfg, project)):
                 result.update(study=study, study_project=project)
+            from . import learning
+            if summary := learning.read(db, cfg, project):
+                result["learning"] = summary
         return result
 
 
@@ -255,6 +264,9 @@ def companion_report(db, project):
         report = _report(db, owner=False)
         if study := research_study.read(db, config.load(), project, shared=True):
             report["study"] = study
+            from . import learning
+            if summary := learning.read(db, config.load(), project, shared=True):
+                report["learning"] = summary
         return report
 
 

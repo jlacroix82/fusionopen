@@ -215,7 +215,13 @@ def assess(cfg, project, job, revision, *, detail=None, changed=None, image=None
                        evidence=snapshot, observe_only=observing,
                        previous=[{"assessment": r["decision"]["assessment"], "evidence": r["evidence"],
                                   "priorities": r["decision"]["priorities"]} for r in previous])
+        # An explicit learning link is private. Only send bounded numeric history to local reviewers.
         try:
+            if vision(cfg, worker):
+                from . import learning
+                memory = learning.review_context(cfg, project, worker, binding["experiment"] if binding else None)
+                if memory:
+                    context["historical_checks_only"] = memory
             with tempfile.TemporaryDirectory() as empty:
                 instructions = INSTRUCTIONS + (assessment.INSTRUCTIONS if binding else "")
                 result = engine._run(cfg, job["id"], worker.name, instructions + json.dumps(context),

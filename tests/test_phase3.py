@@ -1,4 +1,5 @@
 import datetime as dt
+import http.client
 import json
 import threading
 import time
@@ -80,6 +81,25 @@ def test_dashboard_actions_need_token(server):
     with pytest.raises(urllib.error.HTTPError) as e:
         _post(server + "/api/discard", {"run_id": "x"}, "wrong")
     assert e.value.code == 403
+    with e.value as response:
+        body = response.read()
+        assert int(response.headers["Content-Length"]) == len(body)
+        assert json.loads(body) == {"error": "bad token"}
+
+
+def test_dashboard_rejects_before_body(server):
+    # A client waiting for approval to send must get a complete response.
+    conn = http.client.HTTPConnection(server.split("//")[1], timeout=3)
+    try:
+        conn.putrequest("POST", "/api/registry/save")
+        conn.putheader("Content-Length", "8192")
+        conn.putheader("Expect", "100-continue")
+        conn.endheaders()
+        with conn.getresponse() as response:
+            assert response.status == 403
+            assert json.loads(response.read()) == {"error": "bad token"}
+    finally:
+        conn.close()
 
 
 def test_dashboard_runs_task_and_merges(server, fo_home, fake_agents, repo):

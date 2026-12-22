@@ -38,7 +38,7 @@ async function request(path,body,key) {
 function lock(message="") {
   ++sequence;current=null;selection=null;page="overview";
   resetStudio();el("confirm").close();el("workspace").hidden=el("exit").hidden=true;
-  for (const id of ["latest","gallery","boards","history","counts","attention","metrics","pending","inference"]) render(id,"");
+  for (const id of ["latest","gallery","boards","history","counts","attention","metrics","pending","inference","research"]) render(id,"");
   el("project").textContent=el("updated").textContent=el("reference").textContent=el("question").textContent="";
   el("login").hidden=false;el("login").reset();el("message").textContent=message;
 }
@@ -86,7 +86,7 @@ function paint(d) {
   el("updated").textContent="Updated "+when(d.as_of);
   el("login").hidden=true;
   el("workspace").hidden=el("exit").hidden=false;
-  const allowed={overview:true,studio:!!d.studio,captures:!!d.media,reviews:!!d.pending,models:!!d.usage,inference:!!d.usage?.inference};
+  const allowed={overview:true,studio:!!d.studio,captures:!!d.media,reviews:!!d.pending,models:!!d.usage,inference:!!d.usage?.inference,research:!!d.usage?.research};
   for (const tab of tabs) tab.hidden=!allowed[tab.dataset.page];
   view(allowed[page]?page:"overview");
   const j=d.jobs;
@@ -105,6 +105,7 @@ function paint(d) {
     when(r.finished)+' · '+esc(r.id.slice(-6))+'</small></div>'+badge(r.status)+'</article>').join("")||'<p>No completed runs yet.</p>'));
   if (d.studio) paintStudio(d.studio);
   if (d.usage) render("metrics",usage(d.usage));
+  render("research",d.usage?.research?researchPanel(d.usage.research):"");
   const forecast=d.usage?.inference;
   render("inference",forecast?inferencePanel(forecast,d.usage):"");
   if (d.pending) render("pending",d.pending.map(review).join("")||"<p>All results reviewed.</p>");

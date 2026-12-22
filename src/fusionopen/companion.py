@@ -235,10 +235,12 @@ def decide(sid, request, version, action):
 
 
 def _usage(db, project, hours):
-    from . import inference
+    from . import inference, research
     data = insights.usage(db, project, hours)
     if plan := inference.companion_report(db, project):
         data["inference"] = plan
+    if summary := research.companion_report(db, project):
+        data["research"] = summary
     return data
 
 

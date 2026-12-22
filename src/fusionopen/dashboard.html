@@ -307,6 +307,7 @@
       <button data-cp="access" aria-pressed="true">Access &amp; sharing</button>
       <button data-cp="models" aria-pressed="false">Model usage</button>
       <button data-cp="inference" aria-pressed="false">Inference</button>
+      <button data-cp="research" aria-pressed="false">Research</button>
       <button data-cp="activity" aria-pressed="false">Activity</button>
       <button data-cp="specialists" aria-pressed="false">Specialists</button>
     </div>
@@ -373,6 +374,7 @@
       </section>
       <div id="forecast-result"></div>
     </div>
+    <div id="cp-research" hidden></div>
     <section id="cp-models" hidden>
       <div class="between"><h2>Model performance</h2><select id="cp-period" aria-label="Usage period"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option></select></div>
       <div id="cp-metrics"></div>
@@ -531,6 +533,7 @@
 <script>const TOKEN="__TOKEN__";</script>
 <script src="/dashboard.js"></script>
 <script src="/inference.js"></script>
+<script src="/research.js"></script>
 <script src="/companion_owner.js"></script>
 </body>
 </html>

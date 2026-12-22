@@ -23,7 +23,10 @@ def _round(db, project, board):
     if not rows:
         raise ValueError("empty proposal round")
     pin = _hash([s["created"], s["scope"], s["revision"], s["minutes"], s["worker"], rows])
-    last = db.execute("select max(seq) from studio_events where studio=? and kind like 'swarm.%'",
+    # A completed brief does not change launch authority. Invalidate the button only
+    # on a round transition, including a pause/resume back to the same state.
+    last = db.execute("""select max(seq) from studio_events where studio=?
+                       and kind in ('swarm.draft','swarm.running','swarm.paused','swarm.review')""",
                       (board,)).fetchone()[0]
     return pin, dict(board=board, worker=s["worker"], count=len(rows), minutes=s["minutes"],
                      revision=s["revision"], state=s["state"], deadline=s["deadline"],

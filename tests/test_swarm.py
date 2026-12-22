@@ -233,12 +233,17 @@ def test_phone_round_pins_one_prepared_plan_and_honors_pause(ready):
     mobile.act(sid, launch)
     with pytest.raises(ValueError):
         mobile.act(sid, launch)
-    mobile.act(sid, command("pause"))
+    pause = command("pause")
+    # A worker can finish between the phone's last refresh and the operator's tap.
+    assert coordinator.perform(coordinator.claim()).status == "answered"
+    mobile.act(sid, pause)
     assert coordinator.claim() is None
     mobile.act(sid, command("launch"))
+    with pytest.raises(ValueError):
+        mobile.act(sid, pause)
     with ledger.db() as db:
         assert db.execute("select count(*) from jobs").fetchone()[0] == 4
-    assert not prompts
+    assert len(prompts) == 1
 
 
 def test_phone_choice_cannot_be_forged_or_start_a_draft(ready):

@@ -111,8 +111,12 @@ function drawResearch(node,r) {
     const max=Math.max(1,...c.map(x=>x.mean_error));
     const courses=c.length?'<div class="rs-study"><h3>How many courses to test?</h3>'+
       '<p>Mean error in banking points against all eight courses, across every subset of these builds.</p>'+
-      c.map(x=>'<div class="rs-bar"><span>'+num(x.courses)+(x.courses===1?" course":" courses")+'</span>'+
-        '<i><b style="width:'+Math.round(100*x.mean_error/max)+'%"></b></i><strong>'+num(x.mean_error,0)+'</strong></div>').join("")+
+      c.map(x=>{
+        const label=num(x.courses)+(x.courses===1?" course":" courses");
+        return '<div class="rs-bar"><span>'+label+'</span><meter aria-label="Mean error for '+label+
+          '" aria-valuetext="'+num(x.mean_error)+' points" min="0" max="'+e(max)+'" value="'+e(x.mean_error)+
+          '"></meter><strong>'+num(x.mean_error,0)+'</strong></div>';
+      }).join("")+
       '<p>Screen on four common courses. Retest up to three finalists on all eight, including the performance limits. Keep the incumbent if none improves without a regression.</p></div>':"";
     return '<section class="rs-learning"><div>'+results+lessons+recent+agents+'</div>'+courses+'</section>';
   }

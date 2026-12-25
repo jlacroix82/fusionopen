@@ -13,7 +13,7 @@ import tempfile
 import time
 import uuid
 
-from . import config, ledger, worktree
+from . import config, exe, ledger, worktree
 
 CHUNK = 384 * 1024
 MAX_SOURCE = 256 * 1024**2
@@ -152,7 +152,7 @@ def prepare_source(r):
     rev = r["revision"]
     if not rev or project.isolation != "worktree" or worktree.revision(project, rev) != rev:
         raise ValueError("a pinned Git commit is required")
-    cmd = ["git", "--no-replace-objects", "-C", str(project.path)]
+    cmd = [exe.git(), "--no-replace-objects", "-C", str(project.path)]
     def git(*args):
         return subprocess.check_output([*cmd, *args], timeout=90)
     ids = {rev.encode(), git("rev-parse", rev + "^{tree}").strip()}

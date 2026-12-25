@@ -15,7 +15,7 @@ import fnmatch
 import subprocess
 from dataclasses import dataclass, field
 
-from . import audit, ledger, project_guide
+from . import audit, exe, ledger, project_guide
 from .config import Config, Project
 
 DEFAULT_FLOORS = {
@@ -42,21 +42,26 @@ class DiffStats:
 
 
 def stats(project: Project, branch: str) -> DiffStats:
+    """Paths list both sides of a rename. Line and deletion counts treat a rename as a move.
+
+    Output is NUL separated because git quotes unusual names otherwise. A git error raises,
+    so an unreadable diff can never pass as an empty one.
+    """
     def git(*a):
-        return subprocess.run(["git", "-C", str(project.path), *a], capture_output=True,
-                              check=True).stdout.decode("utf-8", "replace")
-    base = git("merge-base", "HEAD", branch).strip()
+        proc = subprocess.run([exe.git(), "-C", str(project.path), *a], capture_output=True)
+        if proc.returncode:
+            raise RuntimeError(f"git {a[0]} failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
+        return proc.stdout.decode("utf-8", "replace")
+
+    span = f"{git('merge-base', 'HEAD', branch).strip()}..{branch}"
     s = DiffStats()
-    # Count both paths on renames. Git's quoted names can otherwise hide a protected path.
-    for line in git("diff", "--no-renames", "-z", "--numstat", f"{base}..{branch}").split("\0"):
-        parts = line.split("\t", 2)
-        if len(parts) == 3:
-            a, r, path = parts
-            s.files.append(path)
-            s.added_lines += int(a) if a.isdigit() else 0
-            s.removed_lines += int(r) if r.isdigit() else 0
-    s.deleted = list(filter(None, git("diff", "--no-renames", "-z", "--name-only",
-                                      "--diff-filter=D", f"{base}..{branch}").split("\0")))
+    s.files = [f for f in git("diff", "--name-only", "-z", "--no-renames", span).split("\0") if f]
+    s.deleted = [f for f in git("diff", "--name-only", "-z", "-M", "--diff-filter=D", span).split("\0") if f]
+    for field_ in git("diff", "--numstat", "-z", "-M", "--no-ext-diff", span).split("\0"):
+        parts = field_.split("\t", 2)  # the two names of a rename follow as fields without counts
+        if len(parts) == 3 and all(n == "-" or n.isdigit() for n in parts[:2]):
+            s.added_lines += int(parts[0]) if parts[0] != "-" else 0
+            s.removed_lines += int(parts[1]) if parts[1] != "-" else 0
     return s
 
 
@@ -70,8 +75,12 @@ def _merged(cfg: Config, project: Project, key: str, default: dict) -> dict:
 
 
 def _protected(path: str, patterns: list[str]) -> bool:
+    """Match the full path or file name, ignoring case. A leading **/ also matches the top folder."""
+    path = path.casefold()
     name = path.rsplit("/", 1)[-1]
-    return any(fnmatch.fnmatch(path, p) or fnmatch.fnmatch(name, p) for p in patterns)
+    globs = [p.casefold() for p in patterns]
+    globs += [p[3:] for p in globs if p.startswith("**/")]
+    return any(fnmatch.fnmatchcase(path, p) or fnmatch.fnmatchcase(name, p) for p in globs)
 
 
 def check_floors(cfg: Config, project: Project, branch: str) -> list[str]:

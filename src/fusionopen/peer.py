@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-from . import artifacts, config, relay
+from . import artifacts, config, exe, relay
 
 
 def hermes(profile, task):
@@ -74,7 +74,7 @@ def _checkout(path, pack, revision):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
     def git(*args, stdin=None):
-        return subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=path, check=True,
+        return subprocess.run([exe.git(), "-c", "core.autocrlf=false", *args], cwd=path, check=True,
                               stdin=stdin, capture_output=True, timeout=120, env=env).stdout.strip()
     fmt = "sha1" if len(revision) == 40 else "sha256"
     git("init", "-q", "--template=", "--object-format=" + fmt)

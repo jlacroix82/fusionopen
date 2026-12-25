@@ -7,11 +7,12 @@ let data, step = 0, notice, initialized = false, pendingRefresh = 0;
 const newKey = () => crypto.randomUUID();
 let setupKey = newKey(), taskKey = newKey();
 
-function flash(message) {
+function flash(message, bad=false) {
   clearTimeout(notice);
   $("#notice").textContent = message;
+  $("#notice").classList.toggle("bad", bad);
   $("#notice").hidden = false;
-  notice = setTimeout(() => $("#notice").hidden = true, 6000);
+  notice = setTimeout(() => $("#notice").hidden = true, bad ? 15000 : 6000);
 }
 async function api(path, body) {
   const res = await fetch("/api/" + path, body === undefined ? {} : {
@@ -27,7 +28,7 @@ async function action(path, body, success) {
     if (success) flash(success);
     await refresh();
     return result;
-  } catch (error) { flash(error.message); }
+  } catch (error) { flash(error.message, true); }
 }
 function render(selector, html) {
   const target = $(selector);

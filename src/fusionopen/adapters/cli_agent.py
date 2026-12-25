@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
-from .. import presets
+from .. import exe, presets
 from ..config import Worker
 from .base import Result
 
@@ -39,6 +38,11 @@ def build_command(worker: Worker, prompt: str, readonly: bool = False) -> list[s
     return cleaned
 
 
+def uses_profile(worker: Worker) -> bool:
+    """True when FusionOpen gives this CLI its own config folder."""
+    return bool(presets.PRESETS.get(worker.preset or "", {}).get("profile_env"))
+
+
 def build_env(worker: Worker) -> dict[str, str]:
     env = dict(os.environ)
     p = presets.PRESETS.get(worker.preset or "", {})
@@ -63,8 +67,8 @@ def resolve(cmd: list[str]) -> list[str] | None:
     """
     if not cmd:
         return None
-    exe = shutil.which(cmd[0])
-    return [exe, *cmd[1:]] if exe else None
+    path = exe.which(cmd[0])
+    return [path, *cmd[1:]] if path else None
 
 
 def is_installed(worker: Worker) -> bool:
@@ -73,7 +77,7 @@ def is_installed(worker: Worker) -> bool:
         cmd = worker.acp_command or p.get("acp_command") or [""]
     else:
         cmd = worker.command or p.get("command") or [""]
-    return shutil.which(cmd[0]) is not None
+    return exe.which(cmd[0]) is not None
 
 
 def _parse(worker: Worker, stdout: str) -> str:

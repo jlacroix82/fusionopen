@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import subprocess
 
-from . import policy
+from . import exe, policy
 
 
 def paths(value):
@@ -58,7 +58,7 @@ def proposal(output, approved, steps):
 def changes(project, parent, revision, files):
     """Inspect each commit, including changes later undone and both sides of renames."""
     def git(*args, data=None):
-        return subprocess.check_output(["git", "-C", str(project.path), *args], input=data)
+        return subprocess.check_output([exe.git(), "-C", str(project.path), *args], input=data)
 
     # Reject merged or disconnected history. Inspect the full range in two Git processes.
     commits = []

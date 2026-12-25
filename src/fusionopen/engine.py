@@ -15,6 +15,7 @@ import os
 import shlex
 import subprocess
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +27,7 @@ from .orchestrator import Plan
 
 COOLDOWN_SECONDS = 60 * 60
 FANOUT_MAX = 3
+AUTO_MERGE_TRIES = 3
 
 PREAMBLE = """You are one worker in FusionOpen, working in a git worktree of the project "{project}".
 Follow AGENTS.md / CLAUDE.md in the repository if present. Make the change, run what checks you can,
@@ -153,7 +155,11 @@ def _finish(cfg: Config, project: Project, rid: str, task: str, name: str, workd
             con.execute("update dispatch set verified=1 where job=?", (rid,))
     merge_now, why = policy.auto_merge_decision(cfg, project, branch, task, tests_passed)
     if merge_now:
-        worktree.merge(project, branch)
+        merge_now, blocker = _auto_merge(project, rid, branch)
+        why = blocker or why
+        if not merge_now:
+            summary = f"not auto-merged: {why}\n\n{summary}"
+    if merge_now:
         ledger.update_run(rid, status="merged", winner=name, branch=branch, workdir=str(workdir),
                           summary=f"auto-merged ({why})\n\n{summary}", finished=time.time())
         audit.log("auto_merged", run_id=rid, branch=branch, why=why)
@@ -162,6 +168,35 @@ def _finish(cfg: Config, project: Project, rid: str, task: str, name: str, workd
                       summary=summary, finished=time.time())
     audit.log("ready", run_id=rid, branch=branch, why=why)
     return Outcome(rid, "ready", name, branch, summary)
+
+
+def _auto_merge(project: Project, rid: str, branch: str) -> tuple[bool, str]:
+    """Merge only a result that passed the tests. Return (merged, why not).
+
+    The branch was tested on the commit it started from. If the project has moved since,
+    build the combined code in a scratch worktree and test that before touching the checkout.
+    """
+    try:
+        for attempt in range(AUTO_MERGE_TRIES):
+            head = worktree.revision(project)
+            if project.test and worktree._git(project.path, "merge-base", head, branch) != head:
+                path, scratch = worktree.create(project, rid, f"combined-{attempt}", base=head)
+                try:
+                    worktree.merge_into(path, branch)
+                    passed, detail = _judge_tests(project, path)
+                finally:
+                    worktree.remove(project, path, scratch, delete_branch=True)
+                audit.log("combined_tests", run_id=rid, base=head, passed=passed)
+                if not passed:
+                    return False, f"the project changed during the run and the combined code fails its tests\n{detail}"
+            try:
+                worktree.merge(project, branch, expect=head)
+                return True, ""
+            except worktree.HeadMoved:
+                continue
+        return False, "the project kept changing while the combined code was tested"
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
 
 
 def _cli_only(cfg: Config, names: list[str]) -> list[str]:
@@ -336,6 +371,7 @@ def execute(cfg: Config, plan: Plan, project: Project | None, task: str, *, rid:
         return _sequential(cfg, plan, project, task, rid)
     except Exception as e:  # keep the ledger honest on crashes
         _fail(rid, f"{type(e).__name__}: {e}")
+        audit.log("run_crashed", run_id=rid, traceback=traceback.format_exc()[-4000:])
         raise
 
 

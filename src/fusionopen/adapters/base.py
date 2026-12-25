@@ -14,6 +14,7 @@ class Result:
     rate_limited: bool = False
     exit_code: int | None = None
     meta: dict = field(default_factory=dict)
+    trace_id: int | None = None
 
 
 def run_worker(cfg: Config, worker: Worker, prompt: str, workdir: Path | None,

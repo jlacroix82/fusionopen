@@ -70,6 +70,18 @@ def test_merge_conflict_and_discard_from_the_inbox(page, fo_home, fake_agents, r
     expect(page.locator("#inbox")).to_contain_text("<img src=x")
     assert page.evaluate("window.pwned") is None
 
+    page.click('header [data-page="traces"]')
+    page.select_option("#tr-project", "demo")
+    expect(page.locator("#tr-runs button")).to_have_count(2)
+    expect(page.locator("#tr-cards")).to_contain_text("No labels")
+    page.check("#tr-check")
+    page.click("#tr-filter button")
+    expect(page.locator("#tr-result")).to_contain_text("no passing check")
+    page.locator("#tr-position").press("Home")
+    expect(page.locator("#tr-result tbody tr")).to_have_count(1)
+    expect(page.locator("#tr-export")).to_be_disabled()
+    page.click('header [data-page="queue"]')
+
     def decide(rid, kind):
         if page.locator("#details").is_visible():
             page.locator("#details").evaluate("d => d.close()")

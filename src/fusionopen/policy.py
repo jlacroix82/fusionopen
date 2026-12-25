@@ -15,7 +15,7 @@ import fnmatch
 import subprocess
 from dataclasses import dataclass, field
 
-from . import audit, exe, ledger, project_guide
+from . import audit, exe, execution, ledger, project_guide
 from .config import Config, Project
 
 DEFAULT_FLOORS = {
@@ -111,7 +111,7 @@ def reset_breaker(project: Project) -> None:
 
 
 def auto_merge_decision(cfg: Config, project: Project, branch: str, task: str,
-                        tests_passed: bool | None) -> tuple[bool, str]:
+                        tests_passed: bool | None, *, rid=None) -> tuple[bool, str]:
     """Return (merge_now, reason)."""
     auto = _merged(cfg, project, "auto_merge", DEFAULT_AUTO)
     if not auto.get("enabled"):
@@ -130,8 +130,12 @@ def auto_merge_decision(cfg: Config, project: Project, branch: str, task: str,
         w = cfg.workers.get(reviewer)
         if not w or w.type != "api":
             return False, f"reviewer {reviewer} is not an api worker"
-        res = complete(cfg, w, f"Task:\n{task}\n\nDiff:\n{worktree.diff(project, branch)[:60000]}\n\n"
-                               "Is this safe to merge unreviewed? First line APPROVE or REJECT, then why.")
+        prompt = (f"Task:\n{task}\n\nDiff:\n{worktree.diff(project, branch)[:60000]}\n\n"
+                  "Is this safe to merge unreviewed? First line APPROVE or REJECT, then why.")
+        res = execution.observe(rid, w, "merge_review", prompt, lambda p: complete(cfg, w, p))
+        if rid:
+            accepted = res.output.strip().upper().startswith("APPROVE") if res.ok else None
+            execution.event(rid, "review", accepted=accepted)
         if not res.ok:
             return False, f"reviewer unavailable: {res.output[:200]}"
         if not res.output.strip().upper().startswith("APPROVE"):

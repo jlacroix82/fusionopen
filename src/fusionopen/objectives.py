@@ -6,7 +6,7 @@ import re
 import time
 import uuid
 
-from . import assessment, audit, config, coordinator, director, engine, ledger, policy, project_guide, scope, worktree
+from . import assessment, audit, config, coordinator, director, engine, execution, ledger, policy, project_guide, scope, worktree
 from .orchestrator import Plan
 
 
@@ -483,15 +483,20 @@ def execute(cfg, project, job):
             audit.log("milestone_scope", run_id=rid, revision=revision, allowed=rule["files"],
                       changed=touched, reason=reason)
             if reason:
+                execution.event(rid, "error", phase="scope", failure="scope")
                 stop = "file restriction violated"
                 summary = "Held before testing. " + reason
                 break
         problems = policy.check_floors(cfg, project, revision)
         if problems:
+            execution.event(rid, "error", phase="policy", failure="policy")
             summary = "Blocked by hard floors: " + "; ".join(problems)
             break
+        started = time.monotonic()
         passed, detail, image = director.check(project, path, directed and session["visual"])
         _validate_tree(project, path, branch, revision)
+        execution.check(rid, "objective", passed, call=None if correction else result.trace_id,
+                        started=started, revision=revision)
         with ledger.db() as con:
             con.execute("""insert into checks(run_id,worker,revision,passed,detail,created)
                            values(?,?,?,?,?,?)""", (rid, name, revision, int(bool(passed)), detail, time.time()))
@@ -502,6 +507,7 @@ def execute(cfg, project, job):
                 review = engine._review(cfg, rid, obj["reviewer"], task, worktree.diff(project, revision), path)
                 _validate_tree(project, path, branch, revision)
                 passed = review.ok and review.output.strip().upper() == "LGTM"
+                execution.event(rid, "review", accepted=passed if review.ok else None)
                 summary += f"\nReview by {obj['reviewer']}: {review.output[-1500:] or 'empty response'}"
             break
         summary = f"Checks failed after {role} by {name}.\n{detail}"

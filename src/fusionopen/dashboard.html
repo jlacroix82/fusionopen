@@ -20,6 +20,7 @@
       <button data-page="team">Inbox <span id="team-count"></span></button>
       <button data-page="network">Network</button>
       <button data-page="evidence">Evidence</button>
+      <button data-page="traces">Traces</button>
       <button data-page="briefing">Briefing</button>
       <button data-page="companion">Companion</button>
       <button data-page="history">Activity</button>
@@ -444,6 +445,39 @@
       </form></section>
     </div>
   </div>
+  <div id="traces" class="page" hidden>
+    <div class="section-head">
+      <div><h1>Execution traces</h1><p>Review agent decisions offline. Replay never starts a worker or runs a test.</p></div>
+      <button id="tr-refresh" disabled>Refresh</button>
+    </div>
+    <section>
+      <label>Project<select id="tr-project"></select></label>
+      <p id="tr-note" role="status">Choose a project to inspect its last 30 runs.</p>
+      <div id="tr-overview"></div>
+    </section>
+    <section id="tr-detail" hidden>
+      <div class="between"><h2>Replay</h2><span id="tr-id"></span></div>
+      <form id="tr-filter">
+        <label>Stop at event <output id="tr-step"></output><input type="range" min="1" id="tr-position"></label>
+        <div class="actions">
+          <label>Token limit<input id="tr-tokens" type="number" min="0" max="1000000000000000" placeholder="No limit"></label>
+          <label>Time limit (ms)<input id="tr-time" type="number" min="0" max="1000000000000000" placeholder="No limit"></label>
+          <label class="inline"><input type="checkbox" id="tr-check"> Require passing check</label>
+          <button type="submit">Apply limits</button>
+        </div>
+      </form>
+      <div id="tr-result" aria-live="polite"></div>
+    </section>
+    <section id="tr-team" hidden>
+      <h2>Agent evaluation</h2>
+      <p>Only directly attributed project checks count toward pass rates. A completed call can still fail its check.</p>
+      <div id="tr-cards"></div>
+      <div class="between"><h3>Evaluator examples</h3><button id="tr-export" disabled>Download JSONL</button></div>
+      <p id="tr-data"></p>
+    </section>
+    <section id="tr-list" hidden><h2>Recent runs</h2><div id="tr-runs"></div></section>
+  </div>
+
   <div id="history" class="page" hidden>
     <div class="section-head"><div><h1>Activity</h1><p>Inspect saved runs, evidence and coordinator events.</p></div></div>
     <section><h2>Recent runs</h2><div id="runs"></div></section>
@@ -584,6 +618,7 @@
 <dialog id="details"><div class="between"><h2 id="detail-title"></h2><button data-close>Close</button></div><div id="detail-body"></div></dialog>
 <script>const TOKEN="__TOKEN__";</script>
 <script src="/dashboard.js"></script>
+<script src="/traces.js"></script>
 <script src="/readiness.js"></script>
 <script src="/inference.js"></script>
 <script src="/research.js"></script>

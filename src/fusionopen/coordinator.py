@@ -353,6 +353,8 @@ def perform(job):
             project = cfg.projects[job["project"]] if job["project"] else None
             if fingerprint(cfg, project, plan.workers) != job["scope"]:
                 raise ValueError("configuration changed since submission, review the route and resubmit")
+            from . import execution
+            execution.begin(rid, project, plan)
             if plan.pattern == "proposal":
                 return objectives.suggest(cfg, job)
             if plan.pattern == "direction":

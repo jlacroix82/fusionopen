@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import audit, ledger, policy, worktree
+from . import audit, ledger, policy, project_guide, worktree
 from .adapters import Result, run_worker
 from .config import Config, Project
 from .orchestrator import Plan
@@ -324,8 +324,11 @@ def execute(cfg: Config, plan: Plan, project: Project | None, task: str, *, rid:
     audit.log("run_started", run_id=rid, project=project.name if project else None, task=task[:500],
               pattern=plan.pattern, workers=plan.workers, orchestrator=plan.orchestrator)
     try:
+        task = project_guide.brief(project, task)
         if plan.kind in ("ask", "review") or project is None:
             return _readonly(cfg, plan, project, task, rid)
+        if project.isolation == "none" and project_guide.protections(project):
+            return _fail(rid, "approved project protections require worktree isolation for edits")
         if plan.pattern == "critique":
             return _critique(cfg, plan, project, task, rid)
         if plan.pattern == "fanout":
@@ -348,6 +351,8 @@ def accept(cfg: Config, rid: str, force: bool = False) -> str:
     if decision is not None:
         return decision
     project = cfg.projects[run["project"]]
+    if not force and project_guide.protections(project) and policy.check_floors(cfg, project, run["branch"]):
+        raise RuntimeError("project protections now block this branch, review the diff before forcing acceptance")
     out = worktree.merge(project, run["branch"])
     ledger.update_run(rid, status="merged")
     audit.log("merged", run_id=rid, branch=run["branch"], forced=force)

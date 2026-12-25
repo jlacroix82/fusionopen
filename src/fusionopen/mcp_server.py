@@ -117,6 +117,20 @@ def list_projects() -> list[dict]:
 
 
 @server.tool()
+def project_readiness(project: str) -> dict:
+    """Inspect a registered project for missing checks and onboarding drift. Read only."""
+    from . import readiness
+    return readiness.audit(project)
+
+
+@server.tool()
+def project_context(project: str, agent: str = "hermes", files: list[str] | None = None) -> dict:
+    """Get locally approved guidance for exact paths. No file contents, grants or dispatch."""
+    from . import project_guide, readiness
+    return {"guidance": project_guide.context(readiness.project_for(project), files or (), agent)}
+
+
+@server.tool()
 def list_workers() -> list[dict]:
     """Enabled workers: name, type (cli edits files, api answers only), tier, cooling state."""
     from . import hardware

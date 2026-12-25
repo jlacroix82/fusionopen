@@ -12,6 +12,14 @@
 body {background:var(--bg); color:var(--ink); margin:0; font:14px/1.5 system-ui,sans-serif; overflow-wrap:anywhere}
 .load-card {display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:14px 0; border-bottom:1px solid var(--line)}
 .load-card progress {width:100%; display:block; height:10px; margin:9px 0; accent-color:var(--accent)}
+#readiness .between {flex-wrap:wrap}
+#readiness pre {white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px}
+#readiness details {border-top:1px solid var(--line); margin-top:10px}
+#readiness ul {padding-inline-start:20px}
+#readiness li {margin-block:7px}
+#rd-review,#rd-error {scroll-margin-top:105px}
+#rd-stack .pill {margin:10px 6px 0 0}
+#rd-rules,#rd-protected {font:13px/1.5 ui-monospace,monospace}
 #throughput,#cluster-settings {display:block; margin-top:12px}
 #cluster-form {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(176px,100%),1fr)); gap:12px; align-items:end}
 @media (max-width:640px) {.load-card {grid-template-columns:1fr}}

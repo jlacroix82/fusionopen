@@ -98,6 +98,9 @@ function route() {
 }
 function syncOptions() {
   const optionsList = data.projects.map(p => [p.name,p.name]);
+  const trace = $("#tr-project"), before = trace.value;
+  options(trace, optionsList, "Choose a registered project");
+  if (before !== trace.value) trace.dispatchEvent(new Event("change"));
   const selector = $("#rd-project"), previous = selector.value;
   options(selector, optionsList, "Choose a registered project");
   if (previous !== selector.value) selector.dispatchEvent(new Event("change"));

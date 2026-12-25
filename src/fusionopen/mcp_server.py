@@ -131,6 +131,22 @@ def project_context(project: str, agent: str = "hermes", files: list[str] | None
 
 
 @server.tool()
+def trace_report(project: str, limit: int = 30) -> dict:
+    """Read recent task outcomes, route scorecards and matched regressions. No dispatch."""
+    from . import traces
+    return traces.report(project, limit)
+
+
+@server.tool()
+def trace_replay(project: str, run: str, step: int | None = None, max_tokens: int | None = None,
+                 max_ms: int | None = None, require_check: bool = False, baseline: str | None = None) -> dict:
+    """Replay recorded evidence offline. Simulated limits never authorize a job or merge."""
+    from . import traces
+    return traces.replay(project, run, step=step, max_tokens=max_tokens, max_ms=max_ms,
+                         require_check=require_check, baseline=baseline)
+
+
+@server.tool()
 def list_workers() -> list[dict]:
     """Enabled workers: name, type (cli edits files, api answers only), tier, cooling state."""
     from . import hardware

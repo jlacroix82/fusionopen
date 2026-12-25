@@ -14,6 +14,9 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Execution traces in 0.25.** [Replay a run and evaluate the team](TRACING.md).
+  Inspect what happened at any step, compare matched checks, and review time, reported
+  tokens and repeated prompts. Replay works offline and never launches workers.
 - **Project readiness in 0.24.** [Onboard a repository and its agents](READINESS.md).
   Inspect the stack and missing checks, review scoped guidance, then approve exact files
   from the owner dashboard or CLI. Discovery never runs project commands.
@@ -119,8 +122,8 @@ The executable has the owner dashboard built in. Use the Python wheel with
 **From the pip package.** Releases also carry a wheel and sdist:
 
 ```bash
-pip install fusionopen-0.24.1-py3-none-any.whl          # Linux / macOS
-py -m pip install fusionopen-0.24.1-py3-none-any.whl    # Windows
+pip install fusionopen-0.25.0-py3-none-any.whl          # Linux / macOS
+py -m pip install fusionopen-0.25.0-py3-none-any.whl    # Windows
 ```
 
 On Windows, if `fo` is not found after install, add the Scripts folder pip prints to PATH,

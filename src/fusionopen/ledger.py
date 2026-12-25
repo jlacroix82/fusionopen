@@ -344,6 +344,21 @@ create table if not exists companion_log (
   seq integer primary key, project text not null, subject text not null, action text not null,
   target text, created real not null
 );
+create table if not exists trace_runs (
+  run_id text primary key, binding text not null, contract text not null
+);
+create table if not exists trace_events (
+  seq integer primary key, run_id text not null, at real not null, kind text not null,
+  state text, facts text
+);
+create index if not exists trace_by_run on trace_events(run_id,seq);
+create index if not exists trace_by_project on runs(project,created);
+create trigger if not exists trace_transition after update of status on runs
+when new.status != old.status and exists(select 1 from trace_runs where run_id=new.id)
+begin
+  insert into trace_events(run_id,at,kind,state)
+  values(new.id,(julianday('now')-2440587.5)*86400,'status',new.status);
+end;
 """
 
 
@@ -404,7 +419,8 @@ def token_counts(usage):
 
 
 def add_attempt(rid: str, worker: str, role: str, ok: bool, rate_limited: bool,
-                verdict: str | None, output: str, started: float, *, route=None, usage=None, cfg=None) -> None:
+                verdict: str | None, output: str, started: float, *, route=None, usage=None, cfg=None,
+                observation=None) -> None:
     with db() as con:
         cur = con.execute("""insert into attempts
             (run_id, worker, role, ok, rate_limited, verdict, output, started, finished)
@@ -424,6 +440,9 @@ def add_attempt(rid: str, worker: str, role: str, ok: bool, rate_limited: bool,
             if counts[-1] is not None:
                 con.execute("update dispatch set tokens=coalesce(tokens,0)+?, calls=calls+1 where job=?",
                             (counts[-1], rid))
+        if observation is not None:
+            from . import execution
+            execution.append(con, rid, "result", observation, time.time())
 
 
 def get_run(rid: str) -> dict | None:

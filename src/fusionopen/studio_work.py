@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config, engine, ledger, policy, project_guide, scope, studio, studio_quality, worktree
+from . import config, engine, execution, ledger, policy, project_guide, scope, studio, studio_quality, worktree
 
 DISCOVER = """Find the next small, independent, verifiable change toward the goal. Use remaining
 capacity for different work. Never repeat an item. Return only JSON {"step":"...","files":["..."]}
@@ -111,6 +111,7 @@ def _review(cfg, project, path, branch, job, b, item, context):
     diff = worktree._git(path, "diff", "--no-ext-diff", "--no-textconv", "--binary", job["base"], tip)
     if len(diff) > 60000 or "GIT binary patch" in diff:
         return Result("held", "Requires owner review of a large or binary diff", tip, branch)
+    started = time.monotonic()
     passed, detail, receipt = studio_quality.measure(project, path, tip, job["id"], b["gate"])
     with ledger.db(write=True) as con:
         con.execute("""insert into checks(run_id,worker,revision,passed,detail,created)
@@ -124,6 +125,10 @@ def _review(cfg, project, path, branch, job, b, item, context):
             studio.event(con, b["id"], "quality.held" if receipt["failures"] else "quality.passed",
                          tip, item=item["id"], job=job["id"])
     _guard(path, tip)
+    # This is a combined revision, never a label for the reviewer or an individual editor.
+    execution.check(job["id"], "integration", passed, started=started, revision=tip)
+    if receipt:
+        execution.check(job["id"], "quality", not receipt["failures"], revision=tip)
     if not passed:
         return Result("held", "Integration tests failed. Inspect check " + job["id"], tip, branch)
     if receipt:
@@ -135,6 +140,7 @@ def _review(cfg, project, path, branch, job, b, item, context):
         return Result("held", "Time limit reached before review", tip, branch)
     context.update(changed=files, revision=tip, diff=diff)
     review = _read(cfg, job, REVIEW + json.dumps(context), "reviewer")
+    execution.event(job["id"], "review", accepted=review.output.strip() == "LGTM" if review.ok else None)
     if not review.ok or review.output.strip() != "LGTM":
         return Result("held", "Review did not pass. " + (review.output[:600] if review.ok else "Unavailable"), tip, branch)
     _guard(path, tip)

@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import audit, ledger, policy, project_guide, worktree
+from . import audit, execution, ledger, policy, project_guide, worktree
 from .adapters import Result, run_worker
 from .config import Config, Project
 from .orchestrator import Plan
@@ -70,7 +70,20 @@ def _judge_tests(project: Project, workdir: Path, *, frame=None, quality_env=Non
     return proc.returncode == 0, f"`{project.test}` exited {proc.returncode}\n{tail}"
 
 
-def _judge_model(cfg: Config, task: str, diff_text: str) -> tuple[bool | None, str]:
+def _measure(rid, project, path, result=None, phase="candidate"):
+    started = time.monotonic()
+    call = result.trace_id if result else None
+    try:
+        passed, detail = _judge_tests(project, path)
+    except Exception as exc:
+        failure = "timeout" if isinstance(exc, subprocess.TimeoutExpired) else "check_error"
+        execution.event(rid, "error", phase=phase, call=call, failure=failure)
+        raise
+    execution.check(rid, phase, passed, call=call, started=started)
+    return passed, detail
+
+
+def _judge_model(cfg: Config, task: str, diff_text: str, rid=None) -> tuple[bool | None, str]:
     """None means a configured judge could not give a verdict. Keep the draft for review."""
     name = cfg.judge.get("worker")
     if not name:
@@ -82,7 +95,7 @@ def _judge_model(cfg: Config, task: str, diff_text: str) -> tuple[bool | None, s
     prompt = (f"Task:\n{task}\n\nDiff:\n{diff_text[:60000]}\n\n"
               "Does this diff correctly and completely do the task without unrelated changes? "
               "Answer ACCEPT or REJECT on the first line, then one short paragraph why.")
-    res = complete(cfg, worker, prompt)
+    res = execution.observe(rid, worker, "judge", prompt, lambda p: complete(cfg, worker, p))
     if not res.ok:
         return None, f"judge {name} unavailable"
     verdict = res.output.strip().partition("\n")[0].strip().upper()
@@ -93,18 +106,25 @@ def _judge_model(cfg: Config, task: str, diff_text: str) -> tuple[bool | None, s
 
 def _run(cfg: Config, rid: str, name: str, prompt: str, workdir: Path | None, role: str,
          readonly: bool = False, *, image=None) -> Result:
-    t0 = time.time()
-    if image is not None:
-        from .adapters.api_model import complete
-        res = complete(cfg, cfg.workers[name], prompt, image=image)
-    else:
-        res = run_worker(cfg, cfg.workers[name], prompt, workdir, readonly=readonly)
+    call = execution.start_call(rid, cfg.workers[name], role, prompt, readonly, image)
+    t0, started = time.time(), time.monotonic()
+    try:
+        if image is not None:
+            from .adapters.api_model import complete
+            res = complete(cfg, cfg.workers[name], prompt, image=image)
+        else:
+            res = run_worker(cfg, cfg.workers[name], prompt, workdir, readonly=readonly)
+    except Exception as exc:
+        execution.failed_call(rid, call, exc, started)
+        raise
+    res.trace_id = call
+    observation = execution.result(call, res, started)
     if res.rate_limited:
         ledger.cool_down(name, COOLDOWN_SECONDS, res.output[-300:])
         audit.log("cooldown", run_id=rid, worker=name)
     usage = res.meta.get("usage")
     ledger.add_attempt(rid, name, role, res.ok, res.rate_limited, None if res.ok else "error", res.output, t0,
-                       route=cfg.workers[name], usage=usage, cfg=cfg)
+                       route=cfg.workers[name], usage=usage, cfg=cfg, observation=observation)
     extra = {}
     if res.meta.get("transport") == "acp":
         calls = res.meta.get("tool_calls") or []
@@ -123,7 +143,9 @@ def _run_edit(cfg: Config, rid: str, name: str, prompt: str, workdir: Path, bran
     res = _run(cfg, rid, name, prompt, workdir, role)
     if not res.ok or not branch:
         return res, res.ok  # In-place projects have no Git baseline.
-    return res, worktree.commit_all(workdir, f"FusionOpen {rid}: {message}", before=before)
+    changed = worktree.commit_all(workdir, f"FusionOpen {rid}: {message}", before=before)
+    execution.event(rid, "edit", call=res.trace_id, changed=changed)
+    return res, changed
 
 
 def _fail(rid: str, msg: str) -> Outcome:
@@ -142,6 +164,7 @@ def _finish(cfg: Config, project: Project, rid: str, task: str, name: str, workd
         ledger.update_run(rid, status="merged", winner=name, summary=summary, finished=time.time())
         return Outcome(rid, "merged", name, None, summary)
     problems = policy.check_floors(cfg, project, branch)
+    execution.event(rid, "gate", policy_ok=not problems, review_ok=not review_error, selected=name)
     if review_error:
         problems.insert(0, review_error)
     if problems:
@@ -153,11 +176,12 @@ def _finish(cfg: Config, project: Project, rid: str, task: str, name: str, workd
     if tests_passed is True:
         with ledger.db(write=True) as con:
             con.execute("update dispatch set verified=1 where job=?", (rid,))
-    merge_now, why = policy.auto_merge_decision(cfg, project, branch, task, tests_passed)
+    merge_now, why = policy.auto_merge_decision(cfg, project, branch, task, tests_passed, rid=rid)
     if merge_now:
         merge_now, blocker = _auto_merge(project, rid, branch)
         why = blocker or why
         if not merge_now:
+            execution.event(rid, "error", phase="merge", failure="merge_held")
             summary = f"not auto-merged: {why}\n\n{summary}"
     if merge_now:
         ledger.update_run(rid, status="merged", winner=name, branch=branch, workdir=str(workdir),
@@ -183,7 +207,7 @@ def _auto_merge(project: Project, rid: str, branch: str) -> tuple[bool, str]:
                 path, scratch = worktree.create(project, rid, f"combined-{attempt}", base=head)
                 try:
                     worktree.merge_into(path, branch)
-                    passed, detail = _judge_tests(project, path)
+                    passed, detail = _measure(rid, project, path, phase="combined")
                 finally:
                     worktree.remove(project, path, scratch, delete_branch=True)
                 audit.log("combined_tests", run_id=rid, base=head, passed=passed)
@@ -233,10 +257,12 @@ def _sequential(cfg: Config, plan: Plan, project: Project, task: str, rid: str) 
             if plan.pattern == "single":
                 break
             continue
-        passed, why = _judge_tests(project, workdir)
+        passed, why = _measure(rid, project, workdir, res)
         ok = passed is not False
         if ok and plan.pattern == "cascade" and branch:
-            ok, why2 = _judge_model(cfg, task, worktree.diff(project, branch))
+            ok, why2 = _judge_model(cfg, task, worktree.diff(project, branch), rid)
+            if cfg.judge.get("worker"):
+                execution.event(rid, "review", call=res.trace_id, accepted=ok)
             if ok is None:
                 return _finish(cfg, project, rid, task, name, workdir, branch,
                                res.output[-2000:], passed, review_error=why2)
@@ -293,7 +319,7 @@ def _critique(cfg: Config, plan: Plan, project: Project, task: str, rid: str) ->
         summary = rev.output[-2000:] + f"\n\nRevised after feedback from {', '.join(n for n, _ in issues)}."
     else:
         summary += "\n\nAll reviewers: LGTM."
-    passed, why = _judge_tests(project, workdir)
+    passed, why = _measure(rid, project, workdir, rev if issues else res)
     if passed is False:
         worktree.remove(project, workdir, branch, delete_branch=True)
         return _fail(rid, f"tests failed after critique:\n{why}")
@@ -314,7 +340,7 @@ def _fanout(cfg: Config, plan: Plan, project: Project, task: str, rid: str) -> O
         res, changed = _run_edit(cfg, rid, name, prompt, workdir, branch, "fanout", name)
         if not changed:
             return None
-        passed, _ = _judge_tests(project, workdir)
+        passed, _ = _measure(rid, project, workdir, res)
         if passed is False:
             return None
         # Only a real change can reach this point. None means no tests were configured.
@@ -322,7 +348,7 @@ def _fanout(cfg: Config, plan: Plan, project: Project, task: str, rid: str) -> O
 
     with ThreadPoolExecutor(max_workers=len(slots)) as pool:
         passing = [result for result in pool.map(attempt, slots) if result is not None]
-    winner = _pick(cfg, project, task, passing) if passing else None
+    winner = _pick(cfg, project, task, passing, rid) if passing else None
     for slot in slots:
         if winner is None or slot is not winner[0]:
             worktree.remove(project, slot[1], slot[2], delete_branch=True)
@@ -334,7 +360,7 @@ def _fanout(cfg: Config, plan: Plan, project: Project, task: str, rid: str) -> O
     return _finish(cfg, project, rid, task, name, workdir, branch, summary, passed)
 
 
-def _pick(cfg: Config, project: Project, task: str, passing):
+def _pick(cfg: Config, project: Project, task: str, passing, rid=None):
     if len(passing) == 1:
         return passing[0]
     name = cfg.judge.get("worker")
@@ -342,8 +368,9 @@ def _pick(cfg: Config, project: Project, task: str, passing):
         from .adapters.api_model import complete
         blocks = "\n\n".join(f"### Candidate {i + 1} ({s[0]})\n{worktree.diff(project, s[2])[:20000]}"
                              for i, (s, _, _) in enumerate(passing))
-        res = complete(cfg, cfg.workers[name], f"Task:\n{task}\n\n{blocks}\n\nWhich candidate is best? "
-                                               "Reply with only its number.")
+        prompt = f"Task:\n{task}\n\n{blocks}\n\nWhich candidate is best? Reply with only its number."
+        res = execution.observe(rid, cfg.workers[name], "selector", prompt,
+                                lambda p: complete(cfg, cfg.workers[name], p))
         if res.ok:
             digits = "".join(c for c in res.output if c.isdigit())
             if digits and 1 <= int(digits[:2]) <= len(passing):
@@ -359,6 +386,7 @@ def execute(cfg: Config, plan: Plan, project: Project | None, task: str, *, rid:
     audit.log("run_started", run_id=rid, project=project.name if project else None, task=task[:500],
               pattern=plan.pattern, workers=plan.workers, orchestrator=plan.orchestrator)
     try:
+        execution.begin(rid, project, plan)
         task = project_guide.brief(project, task)
         if plan.kind in ("ask", "review") or project is None:
             return _readonly(cfg, plan, project, task, rid)

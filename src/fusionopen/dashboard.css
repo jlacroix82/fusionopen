@@ -305,3 +305,29 @@ pre {background:var(--bg); padding:14px; max-height:420px; overflow:auto; border
 #cp-extra legend {font-weight:600}
 
 #cp-activity article img {width:100%;border-radius:10px}
+
+#traces .section-head,#traces .between,#traces .actions,#traces .line {flex-wrap:wrap}
+#traces .pill {margin:3px 3px 3px 0}
+#traces input[type=checkbox] {width:auto;flex:0 0 auto!important;margin:0}
+#traces .actions {align-items:end;gap:15px;margin:14px 0}
+#tr-filter {background:var(--soft);border-radius:12px;padding:12px 18px;margin:14px 0}
+#tr-position {display:block;width:100%;padding:0;accent-color:var(--accent);cursor:pointer}
+#tr-result .scroll {max-height:345px}
+#tr-result th {position:sticky;top:0;background:var(--card)}
+#tr-result tr:last-child {background:var(--soft)}
+#tr-result details,#tr-team .between {margin-top:18px}
+#tr-result code,#tr-id {overflow-wrap:anywhere}
+#tr-detail {scroll-margin-top:125px}
+@media (max-width:620px) {
+  #traces .actions>* {width:100%}
+  #traces .actions label.inline {display:flex;flex-wrap:nowrap}
+  #traces :is(th,td) {min-width:0;padding:8px 4px}
+  #tr-result table {font-size:12px}
+  #tr-result th {font-size:11px}
+  #tr-result td:last-child {overflow-wrap:anywhere}
+  #traces :is(#tr-cards,#tr-runs) :is(table,tbody,tr) {display:block}
+  #traces :is(#tr-cards,#tr-runs) thead {position:absolute;clip-path:inset(100%);width:1px;overflow:hidden}
+  #traces :is(#tr-cards,#tr-runs) tr {border-top:1px solid var(--line);padding:10px 0}
+  #traces :is(#tr-cards,#tr-runs) td {display:grid;grid-template-columns:40% 1fr;gap:7px;border:none;padding:4px 0;overflow-wrap:anywhere}
+  #traces td[data-label]::before {content:attr(data-label);color:var(--muted);font-size:12px}
+}

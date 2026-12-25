@@ -707,6 +707,8 @@ def main(argv=None):
     inference_cli.commands(sub)
     from . import readiness
     readiness.commands(sub)
+    from . import traces
+    traces.commands(sub)
     from . import learning, research
     learning.commands(sub)
     research.commands(sub)

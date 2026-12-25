@@ -15,7 +15,7 @@ import fnmatch
 import subprocess
 from dataclasses import dataclass, field
 
-from . import audit, exe, ledger
+from . import audit, exe, ledger, project_guide
 from .config import Config, Project
 
 DEFAULT_FLOORS = {
@@ -69,6 +69,8 @@ def _merged(cfg: Config, project: Project, key: str, default: dict) -> dict:
     out = dict(default)
     out.update(cfg.raw.get(key) or {})
     out.update((project.policy or {}).get(key) or {})
+    if key == "safety":
+        out["protected_paths"] = list(out["protected_paths"]) + project_guide.protections(project)
     return out
 
 

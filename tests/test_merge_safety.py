@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from fusionopen import audit, config, engine, ledger, policy, worktree
+from fusionopen import audit, config, engine, ledger, policy, readiness, worktree
 from fusionopen.cli import main
 from fusionopen.orchestrator import Plan
 
@@ -151,6 +151,21 @@ def test_protected_files_block_auto_merge(run, repo, before, body, hit):
     cfg, out = run(body, test=PASS, auto=True)
     assert out.status == "blocked" and hit in out.summary
     assert git(repo, "rev-parse", "HEAD") == head
+
+
+def test_newly_approved_protection_blocks_pending_rename(run, repo):
+    cfg, out = run("os.rename('app.txt', 'moved.txt')")
+    assert out.status == "ready"
+    head = git(repo, "rev-parse", "HEAD")
+    answers = {"protected": ["APP.TXT"]}
+    preview = readiness.preview("demo", answers)
+    readiness.apply("demo", preview["approval"], answers)
+
+    with pytest.raises(RuntimeError, match="project protections"):
+        engine.accept(cfg, out.run_id)
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert (repo / "app.txt").is_file() and not (repo / "moved.txt").exists()
+    assert ledger.get_run(out.run_id)["status"] == "ready"
 
 
 def test_moving_a_folder_is_not_a_mass_deletion(run, repo):

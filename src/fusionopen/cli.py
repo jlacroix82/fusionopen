@@ -705,6 +705,8 @@ def main(argv=None):
     insights.commands(sub)
     from . import inference_cli
     inference_cli.commands(sub)
+    from . import readiness
+    readiness.commands(sub)
     from . import learning, research
     learning.commands(sub)
     research.commands(sub)

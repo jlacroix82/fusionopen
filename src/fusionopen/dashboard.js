@@ -98,6 +98,10 @@ function route() {
 }
 function syncOptions() {
   const optionsList = data.projects.map(p => [p.name,p.name]);
+  const selector = $("#rd-project"), previous = selector.value;
+  options(selector, optionsList, "Choose a registered project");
+  if (previous !== selector.value) selector.dispatchEvent(new Event("change"));
+  if (!optionsList.length) $("#rd-help").textContent = "Register a repository with fo project add <folder> to get started.";
   options(f.project, optionsList, "Choose a registered project");
   options($("#task").elements.project, optionsList, "No project · ask only");
   options($("#sched").elements.project, optionsList, "Choose a project");

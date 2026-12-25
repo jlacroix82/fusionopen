@@ -119,7 +119,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/":
                 html = resources.files("fusionopen").joinpath("dashboard.html").read_text(encoding="utf-8")
                 return self._send(200, html.replace("__TOKEN__", TOKEN).encode(), "text/html; charset=utf-8")
-            if path in ("/dashboard.css", "/dashboard.js", "/companion_owner.js", "/inference.js", "/inference.css", "/research.js", "/research.css"):
+            if path in ("/dashboard.css", "/dashboard.js", "/companion_owner.js", "/inference.js",
+                        "/inference.css", "/research.js", "/research.css", "/readiness.js"):
                 data = resources.files("fusionopen").joinpath(path[1:]).read_bytes()
                 return self._send(200, data, "text/css" if path.endswith("css") else "text/javascript")
             if path == "/api/state":
@@ -180,6 +181,11 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("expected an object")
+            if path.startswith("/api/readiness/"):
+                from . import readiness
+                actions = {"audit": readiness.audit, "preview": readiness.preview,
+                           "apply": readiness.apply, "suggestions": readiness.suggestions}
+                return self._send(200, actions[path.removeprefix("/api/readiness/")](**body))
             if path.startswith("/api/companion/"):
                 from . import companion, desk, inference, insights, mobile, research
                 if path == "/api/companion/research":

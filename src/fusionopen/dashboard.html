@@ -14,6 +14,7 @@
     <strong class="brand"><span class="logo"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none"><path d="M8 6h10v10M6 8v10h10"/><rect x="2" y="2" width="8" height="8" rx="2"/><rect x="14" y="14" width="8" height="8" rx="2"/></svg></span>FusionOpen</strong>
     <nav aria-label="Workspace">
       <button data-page="goals">Objectives</button>
+      <button data-page="readiness">Projects</button>
       <button data-page="studio">Studio</button>
       <button data-page="queue">Queue <span id="count"></span></button>
       <button data-page="team">Inbox <span id="team-count"></span></button>
@@ -28,6 +29,56 @@
 </header>
 <main class="wrap">
   <div id="notice" role="status" hidden></div>
+  <div id="readiness" class="page" hidden>
+    <div class="section-head"><div><h1>Project readiness</h1>
+      <p>Give Codex, Claude, Hermes and local workers the same starting point.</p></div>
+      <button id="rd-refresh" disabled>Scan again</button></div>
+    <div class="columns">
+      <div>
+        <section>
+          <h2>1 · Inspect a project</h2>
+          <label>Registered project<select id="rd-project"></select></label>
+          <p class="hint" id="rd-help">Choose a project to scan its metadata. No commands run and no models are contacted.</p>
+          <div id="rd-stack"></div>
+        </section>
+        <form id="rd-form" hidden>
+          <section>
+            <h2>2 · Set the project brief</h2>
+            <p>Use shareable information only. Approved answers go into the repository and worker prompts.</p>
+            <div id="rd-fields"></div>
+            <p class="hint">Build and verification hints never replace the registered test. Compute preferences do not change routing.</p>
+          </section>
+          <section>
+            <h2>3 · Scope the work</h2>
+            <label>Additional protected paths, one pattern per line
+              <textarea rows="3" id="rd-protected" placeholder="assets/source/**"></textarea></label>
+            <p>FusionOpen also protects the project guide and agent configuration after approval.</p>
+            <label>File rules, one pattern and instruction per line
+              <textarea rows="4" id="rd-rules" placeholder="src/** = Run the matching unit tests."></textarea></label>
+            <div class="actions"><button class="primary" id="rd-preview">Preview files</button></div>
+          </section>
+        </form>
+      </div>
+      <div>
+        <section aria-live="polite">
+          <div class="between"><h2>Readiness report</h2><span id="rd-state" class="pill">Waiting</span></div>
+          <div id="rd-findings"><p>Scan a project to see gaps and existing instructions.</p></div>
+          <div id="rd-advice" hidden>
+            <div class="actions"><button id="rd-learn">Check verified lessons</button></div>
+            <div id="rd-lessons"></div>
+          </div>
+        </section>
+        <section id="rd-review" hidden>
+          <h2>4 · Review and approve</h2>
+          <p>Expand a file to inspect its proposed contents. Approval writes the listed changes and saves this machine’s project brief.</p>
+          <div id="rd-files"></div>
+          <label><input type="checkbox" id="rd-confirm"> I reviewed these files and the additional protections.</label>
+          <div class="actions"><button class="primary" id="rd-apply" disabled>Approve and write</button></div>
+        </section>
+        <p role="alert" class="bad" id="rd-error"></p>
+      </div>
+    </div>
+  </div>
   <div id="goals" class="page">
     <div class="section-head"><div><h1>Objectives</h1><p>Set the goal, choose the team and decide where work should stop.</p></div>
       <button class="primary" id="new">+ New objective</button></div>
@@ -533,6 +584,7 @@
 <dialog id="details"><div class="between"><h2 id="detail-title"></h2><button data-close>Close</button></div><div id="detail-body"></div></dialog>
 <script>const TOKEN="__TOKEN__";</script>
 <script src="/dashboard.js"></script>
+<script src="/readiness.js"></script>
 <script src="/inference.js"></script>
 <script src="/research.js"></script>
 <script src="/companion_owner.js"></script>

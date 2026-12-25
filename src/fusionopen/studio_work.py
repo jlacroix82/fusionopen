@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config, engine, ledger, policy, scope, studio, studio_quality, worktree
+from . import config, engine, ledger, policy, project_guide, scope, studio, studio_quality, worktree
 
 DISCOVER = """Find the next small, independent, verifiable change toward the goal. Use remaining
 capacity for different work. Never repeat an item. Return only JSON {"step":"...","files":["..."]}
@@ -145,6 +145,9 @@ def _attempt(cfg, project, job, b, s, item):
     if b["deadline"] <= time.time():
         return Result("held", "Time limit reached")
     context = _context(b, s["worker"], item)
+    guidance = project_guide.context(project, item["files"] if item else ())
+    if guidance:
+        context["project_guide"] = guidance
     if b["gate"]:
         context["quality_limits"] = b["gate"]["rules"]
     if s["role"] == "edit":

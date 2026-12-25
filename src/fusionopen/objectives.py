@@ -6,7 +6,7 @@ import re
 import time
 import uuid
 
-from . import assessment, audit, config, coordinator, director, engine, ledger, policy, scope, worktree
+from . import assessment, audit, config, coordinator, director, engine, ledger, policy, project_guide, scope, worktree
 from .orchestrator import Plan
 
 
@@ -447,6 +447,7 @@ def execute(cfg, project, job):
                  + ". Do not delete, rename, change file modes or touch any other path.")
     if directed:
         task += "\nExpected result: " + selected["verify"]
+    task = project_guide.brief(project, task, rule["files"] if rule else ())
     feedback, passed, revision, stop = "", False, job["parent"], ""
     seen = {worktree.head_tree(path)}
     names = [obj["lead"]]

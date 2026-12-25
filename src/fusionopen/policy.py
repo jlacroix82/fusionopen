@@ -15,7 +15,7 @@ import fnmatch
 import subprocess
 from dataclasses import dataclass, field
 
-from . import audit, ledger
+from . import audit, ledger, project_guide
 from .config import Config, Project
 
 DEFAULT_FLOORS = {
@@ -43,19 +43,20 @@ class DiffStats:
 
 def stats(project: Project, branch: str) -> DiffStats:
     def git(*a):
-        return subprocess.run(["git", "-C", str(project.path), *a], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+        return subprocess.run(["git", "-C", str(project.path), *a], capture_output=True,
+                              check=True).stdout.decode("utf-8", "replace")
     base = git("merge-base", "HEAD", branch).strip()
     s = DiffStats()
-    for line in git("diff", "--numstat", f"{base}..{branch}").splitlines():
-        parts = line.split("\t")
+    # Count both paths on renames. Git's quoted names can otherwise hide a protected path.
+    for line in git("diff", "--no-renames", "-z", "--numstat", f"{base}..{branch}").split("\0"):
+        parts = line.split("\t", 2)
         if len(parts) == 3:
             a, r, path = parts
             s.files.append(path)
             s.added_lines += int(a) if a.isdigit() else 0
             s.removed_lines += int(r) if r.isdigit() else 0
-    for line in git("diff", "--name-status", f"{base}..{branch}").splitlines():
-        if line.startswith("D\t"):
-            s.deleted.append(line[2:])
+    s.deleted = list(filter(None, git("diff", "--no-renames", "-z", "--name-only",
+                                      "--diff-filter=D", f"{base}..{branch}").split("\0")))
     return s
 
 
@@ -63,6 +64,8 @@ def _merged(cfg: Config, project: Project, key: str, default: dict) -> dict:
     out = dict(default)
     out.update(cfg.raw.get(key) or {})
     out.update((project.policy or {}).get(key) or {})
+    if key == "safety":
+        out["protected_paths"] = list(out["protected_paths"]) + project_guide.protections(project)
     return out
 
 

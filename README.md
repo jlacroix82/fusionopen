@@ -271,11 +271,13 @@ Modelled on OpenWorker's approval tiers.
    `.github/workflows/`), changes more than 3,000 lines or deletes more than 25 files is
    **blocked**. It sits in `fo inbox` and only merges with `fo accept <run> --force`.
 2. **Earned autonomy.** Opt a project into auto-merge and small diffs (default 150 lines) that
-   pass its test command merge on their own:
+   pass its test command merge on their own. If the project changed during the run, the
+   combined code is tested first. A failure or conflict leaves the run in the inbox:
    `fo project add ~/code/app --test "pytest -q" --auto-merge [--reviewer local-coder]`.
 3. **Reviewer circuit breaker.** With `--reviewer`, an api model must APPROVE each auto-merge.
    After 3 rejections in a row, auto-merge switches itself off for that project until
    `fo policy reset <project>`.
+   A merge that conflicts is backed out, so your checkout never keeps conflict markers.
 4. **Inbox and audit.** Everything else waits in `fo inbox`. Every run, attempt, verdict,
    cooldown, merge and policy decision is appended to `~/.fusionopen/audit.jsonl` (`fo audit`).
 

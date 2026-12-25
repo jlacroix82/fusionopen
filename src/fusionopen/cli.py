@@ -33,7 +33,12 @@ def cmd_doctor(a):
         if w.type == "cli":
             inst = "installed" if cli_agent.is_installed(w) else "NOT INSTALLED"
             prof = w.profile_dir
-            signed = "profile ready" if prof.exists() and any(prof.iterdir()) else "no sign-in yet (fo auth " + n + ")"
+            if not cli_agent.uses_profile(w):
+                signed = "uses the CLI's own sign-in"
+            elif prof.exists() and any(prof.iterdir()):
+                signed = "profile ready"
+            else:
+                signed = "no sign-in yet (fo auth " + n + ")"
             extra = f"{inst}, {signed}" if w.preset != "opencode" else inst
             if w.transport == "acp":
                 extra += ", " + _acp_status(w, a) if cli_agent.is_installed(w) else ", transport acp"

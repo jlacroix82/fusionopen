@@ -17,6 +17,7 @@ companion = ["mcp>=2.3,<3", "uvicorn>=0.34", "starlette>=1.0,<2"]
 visual = ["Pillow>=12.1"]
 vitals = ["psutil>=5.9"]
 qr = ["Pillow>=12.1", "zxing-cpp>=2.3"]
+browser = ["playwright>=1.45"]
 dev = ["pytest>=8", "Pillow>=12.1"]
 
 [project.scripts]

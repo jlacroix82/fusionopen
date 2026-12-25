@@ -10,18 +10,23 @@ import subprocess
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from . import exe
 from .config import Project, home
 
 
+class HeadMoved(RuntimeError):
+    """The checkout is not at the commit the caller tested against."""
+
+
 def _git(path: Path, *args: str, check: bool = True) -> str:
-    proc = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    proc = subprocess.run([exe.git(), "-C", str(path), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and proc.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
     return proc.stdout.strip()
 
 
 def is_git_repo(path: Path) -> bool:
-    return subprocess.run(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"],
+    return subprocess.run([exe.git(), "-C", str(path), "rev-parse", "--is-inside-work-tree"],
                           capture_output=True, text=True, encoding="utf-8", errors="replace").returncode == 0
 
 
@@ -88,13 +93,48 @@ def remove(project: Project, workdir: Path, branch: str, delete_branch: bool) ->
     if not branch:
         return
     with _metadata_lock(project):
-        subprocess.run(["git", "-C", str(project.path), "worktree", "remove", "--force", str(workdir)],
+        subprocess.run([exe.git(), "-C", str(project.path), "worktree", "remove", "--force", str(workdir)],
                        capture_output=True)
         if workdir.exists():
             shutil.rmtree(workdir, ignore_errors=True)
         if delete_branch:
-            subprocess.run(["git", "-C", str(project.path), "branch", "-D", branch], capture_output=True)
+            subprocess.run([exe.git(), "-C", str(project.path), "branch", "-D", branch], capture_output=True)
 
 
-def merge(project: Project, branch: str) -> str:
-    return _git(project.path, "merge", "--no-ff", "-m", f"Merge {branch} (FusionOpen)", branch)
+def _identity(path: Path) -> list[str]:
+    """The merge commit is the user's, so use their identity. Fall back only when git has none."""
+    for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        if subprocess.run([exe.git(), "-C", str(path), "var", who], capture_output=True).returncode:
+            return ["-c", "user.name=FusionOpen", "-c", "user.email=fusionopen@localhost"]
+    return []
+
+
+def merge_into(path: Path, ref: str) -> str:
+    """Merge ref into the checkout at path. A merge that cannot finish is backed out."""
+    def merging():
+        return bool(_git(path, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False))
+
+    if merging():
+        raise RuntimeError(f"{path} is in the middle of another merge; finish or abort it first")
+    proc = subprocess.run([exe.git(), "-C", str(path), *_identity(path), "merge", "--no-ff", "-m",
+                           f"Merge {ref} (FusionOpen)", ref],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if proc.returncode == 0:
+        return proc.stdout.strip()
+    why = "\n".join(x.strip() for x in (proc.stdout, proc.stderr) if x.strip())
+    if merging():
+        try:
+            _git(path, "merge", "--abort")
+        except RuntimeError as exc:
+            raise RuntimeError(f"could not merge {ref}, and backing out failed. "
+                               f"Inspect {path} before continuing.\n{exc}\n{why}") from exc
+    raise RuntimeError(f"could not merge {ref}; the checkout was left as it was. "
+                       f"Merge it by hand or discard the run.\n{why}")
+
+
+def merge(project: Project, ref: str, *, expect: str | None = None) -> str:
+    """Merge into the user's checkout. With expect, refuse if HEAD is no longer that commit."""
+    with _metadata_lock(project):
+        if expect is not None and revision(project) != expect:
+            raise HeadMoved("the project moved to another commit")
+        return merge_into(project.path, ref)

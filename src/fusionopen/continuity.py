@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import artifacts, config, ledger, peer, studio, team
+from . import artifacts, config, exe, ledger, peer, studio, team
 
 MAX_PREVIEW = 96 * 1024**2
 
@@ -202,7 +202,7 @@ def restore(directory, digest, destination, *, bare=False):
             env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
             for args in (["config", "core.bare", "true"], ["update-ref", "refs/heads/main", b["head"]],
                          ["symbolic-ref", "HEAD", "refs/heads/main"], ["fsck", "--no-dangling"]):
-                subprocess.run(["git", "--git-dir", str(gitdir), *args], env=env, check=True,
+                subprocess.run([exe.git(), "--git-dir", str(gitdir), *args], env=env, check=True,
                                capture_output=True, timeout=90)
             path = gitdir
         if dest.exists() or dest.is_symlink():

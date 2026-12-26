@@ -49,6 +49,13 @@ class AcpError(Exception):
         self.data = data
 
 
+class AcpDisconnected(AcpError):
+    """The ACP transport closed, possibly before the process exit was visible."""
+
+    def __init__(self, message: str = "agent process exited"):
+        super().__init__(message, -32000)
+
+
 @dataclass
 class Transcript:
     """What the agent said and did during one prompt turn."""
@@ -105,22 +112,26 @@ class AcpClient:
                 self.proc.stdin.write(line + "\n")
                 self.proc.stdin.flush()
             except (BrokenPipeError, OSError, ValueError) as e:
-                raise AcpError(f"agent process closed its input: {e}") from e
+                raise AcpDisconnected(f"agent process closed its input: {e}") from e
 
     def request(self, method: str, params: dict, timeout: float | None = None) -> Any:
         with self._lock:
+            if self._closed.is_set():
+                raise AcpDisconnected()
             self._next_id += 1
             rid = self._next_id
             box: queue.Queue = queue.Queue(maxsize=1)
             self._pending[rid] = box
-        self._send({"id": rid, "method": method, "params": params})
         try:
+            self._send({"id": rid, "method": method, "params": params})
             kind, value = box.get(timeout=timeout)
         except queue.Empty:
             raise TimeoutError(f"{method} did not answer within {timeout}s") from None
         finally:
             with self._lock:
                 self._pending.pop(rid, None)
+        if kind == "closed":
+            raise AcpDisconnected()
         if kind == "error":
             raise AcpError(str(value.get("message", "error")), value.get("code"), value.get("data"))
         return value
@@ -148,7 +159,10 @@ class AcpClient:
                 if not isinstance(msg, dict):
                     continue
                 if "method" in msg and "id" in msg:
-                    self._answer(msg)
+                    try:
+                        self._answer(msg)
+                    except AcpDisconnected:
+                        break
                 elif "method" in msg:
                     self._on_notification(msg["method"], msg.get("params") or {})
                 elif "id" in msg:
@@ -165,7 +179,7 @@ class AcpClient:
                 boxes = list(self._pending.values())
             for box in boxes:
                 if box.empty():
-                    box.put(("error", {"message": "agent process exited", "code": -32000}))
+                    box.put(("closed", None))
 
     # -- agent -> client -------------------------------------------------
 
@@ -182,6 +196,8 @@ class AcpClient:
                 self._send({"id": rid, "error": {"code": -32601, "message": f"method not supported: {method}"}})
                 return
             self._send({"id": rid, "result": result})
+        except AcpDisconnected:
+            raise
         except AcpError as e:
             self._send({"id": rid, "error": {"code": e.code or -32000, "message": str(e)}})
         except Exception as e:  # never let one bad request kill the reader thread
@@ -299,6 +315,7 @@ def run_acp(worker: Worker, prompt: str, workdir: Path | None, readonly: bool = 
     meta: dict[str, Any] = {"transport": "acp"}
     stop = None
     error = ""
+    disconnected = False
     session_id = None
     try:
         init = client.request("initialize", {
@@ -331,6 +348,7 @@ def run_acp(worker: Worker, prompt: str, workdir: Path | None, readonly: bool = 
             error = f"timed out after {worker.timeout}s"
         meta["seconds"] = round(time.monotonic() - started, 1)
     except AcpError as e:
+        disconnected = isinstance(e, AcpDisconnected)
         error = str(e)
         if e.data:
             error += f" ({e.data})" if not isinstance(e.data, (dict, list)) else f" {json.dumps(e.data)[:300]}"
@@ -355,7 +373,9 @@ def run_acp(worker: Worker, prompt: str, workdir: Path | None, readonly: bool = 
     if ok:
         return Result(worker.name, True, text, exit_code=0, meta=meta)
     reason = error or f"agent stopped: {stop or 'no answer'}"
-    if not error and client.proc.returncode not in (None, 0) and stop is None:
+    # A crash can surface first as EOF or as a broken pipe on the next send.
+    # Reap before reporting its status. Preserve genuine RPC errors and timeouts.
+    if (disconnected or not error) and client.proc.returncode not in (None, 0) and stop is None:
         reason = f"agent exited with code {client.proc.returncode}"
     output = "\n".join(x for x in (text, reason, stderr) if x).strip()
     return Result(worker.name, False, output, rate_limited=_limited(error, stderr, text if stop is None else ""),

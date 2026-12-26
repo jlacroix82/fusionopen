@@ -44,7 +44,7 @@ Reserve a separate reviewer. The test author only receives test items assigned t
 
 ## Evaluate the result
 
-**Studio → Team evaluation** and the existing Hermes tools `studio_board` and `studio_proposals` expose the results. Each verified team integration needs the recorded project check on the integrated revision and an accepted independent review. The total covers reported proposal, scout, editor and reviewer usage. Coordination is the non-editor portion. Missing job usage suppresses the rate. Time to first integration starts with the first claim and includes owner pauses. Integrations are a process measure. Product improvement needs separate matched evidence.
+**Studio → Team evaluation** and the existing Hermes tools `studio_board` and `studio_proposals` expose the results. Each verified team integration needs the recorded project check on the integrated revision and an accepted independent review. The total covers reported proposal, scout, editor and reviewer usage. Coordination is the non-editor portion. Missing call usage suppresses the rate. A traced project check that fails before calling the reviewer consumes zero review tokens. Time to first integration starts with the first claim and includes owner pauses. Integrations are a process measure. Product improvement needs separate matched evidence.
 
 On adaptive boards, the coordinator tries unused editors first, then favors lower measured edit cost per checked integration among available editors. Incomplete edit usage falls back to ordinary load balancing. Scores stay local to the board and do not assign a combined test result to a model's personal scorecard.
 

@@ -239,7 +239,16 @@ def evaluation(con, board):
     wins = [r["finished"] for r in runs if r["verified"] and r["finished"]
             and (r["job"], r["revision"]) in checked]
     total = sum(r["tokens"] or 0 for r in runs)
-    unknown = sum(r["calls"] != r["metered"] or not r["calls"] for r in runs)
+    # The project check runs before the reviewer. A recorded test failure with no call
+    # consumed zero inference tokens. A failed/abandoned model call still has unknown cost.
+    no_inference = {row[0] for row in con.execute("""select distinct j.job from studio_jobs j
+        join checks c on c.run_id=j.job join trace_runs t on t.run_id=j.job
+        where j.studio=? and j.role='review' and c.worker in ('studio-tests','studio-quality')
+        and c.passed=0 and not exists
+          (select 1 from trace_events e where e.run_id=j.job and e.kind='call')""", (board,))}
+    unknown = sum(r["calls"] != r["metered"] or
+                  (not r["calls"] and (r["state"] != "done" or r["job"] not in no_inference))
+                  for r in runs)
     first = min(wins) - min(r["claimed"] for r in runs) if wins else None
     return dict(integrations=len(wins), reported_tokens=total, incomplete_jobs=unknown,
                 coordination_tokens=sum(r["tokens"] or 0 for r in runs if r["role"] != "edit"),

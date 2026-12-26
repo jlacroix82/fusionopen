@@ -196,3 +196,32 @@ def test_128_slot_admission_is_bounded_and_mcp_has_no_dispatch(ready, tmp_path):
     swarm.close(bid)
     assert not calls and not coordinator.claim()
     assert state(bid)["collaboration"]["skipped"] == 128
+
+
+def test_failed_check_before_review_does_not_hide_token_rate(setup, monkeypatch):
+    bid = board()
+    first = studio.add(bid, "First change", ["app.txt"])
+    studio.add(bid, "Second change", ["app.txt"], after=[first])
+    calls = []
+
+    def run(cfg, worker, prompt, path, readonly=False):
+        calls.append(worker.name)
+        if readonly:
+            return Result(worker.name, True, "LGTM", meta={"usage": {"total_tokens": 10}})
+        (path / "app.txt").write_text("edited" if len(calls) == 1 else "broken")
+        return Result(worker.name, True, "done", meta={"usage": {"total_tokens": 120}})
+
+    monkeypatch.setattr(engine, "run_worker", run)
+    studio.start(bid)
+    drain()
+    report = studio.report(bid)
+    assert [i["state"] for i in report["items"]] == ["integrated", "held"]
+    assert len(calls) == 3 and calls.count("judge") == 1
+    stats = report["evaluation"]
+    assert stats["integrations"] == 1 and stats["coordination_tokens"] == 10
+    assert stats["incomplete_jobs"] == 0 and stats["reported_tokens"] == 250
+    assert stats["integrations_per_million"] == 4000
+    # Missing evidence cannot be silently treated as a free call on historical runs.
+    with ledger.db(write=True) as db:
+        db.execute("delete from trace_runs where run_id=?", (report["jobs"][-1]["job"],))
+    assert studio.report(bid)["evaluation"]["integrations_per_million"] is None

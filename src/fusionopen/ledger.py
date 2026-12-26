@@ -6,7 +6,8 @@ import json
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from functools import cache
 
 from .config import home
 
@@ -374,13 +375,32 @@ end;
 """
 
 
+def _objects(con):
+    return frozenset((r[0], r[1]) for r in con.execute(
+        "select type,name from sqlite_master where name not glob 'sqlite_*'"))
+
+
+@cache
+def _required_objects():
+    # Derive the manifest from the actual DDL so new tables, indexes and
+    # triggers participate automatically, including on partial upgrades.
+    with closing(sqlite3.connect(":memory:")) as template:
+        template.executescript(SCHEMA)
+        return _objects(template)
+
+
 @contextmanager
 def db(*, write: bool = False):
-    home().mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(home() / "ledger.sqlite", timeout=30)
+    folder = home()
+    folder.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(folder / "ledger.sqlite", timeout=30)
     con.row_factory = sqlite3.Row
-    con.executescript(SCHEMA)
     try:
+        # Never run DDL on ordinary reads. Concurrent first opens can all
+        # observe a missing table, so serialize the entire idempotent script
+        # across processes and publish it in one transaction.
+        if not _required_objects() <= _objects(con):
+            con.executescript("begin immediate;\n" + SCHEMA + "\ncommit;")
         if write:
             con.execute("begin immediate")
         yield con

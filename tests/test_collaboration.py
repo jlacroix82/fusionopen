@@ -1,4 +1,5 @@
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -9,7 +10,7 @@ from fusionopen.adapters.base import Result
 from fusionopen.cli import main
 from .test_studio import setup, board
 from .test_swarm import ready
-from .test_phase3 import _post, server
+from .test_phase3 import _post
 
 
 def state(bid):
@@ -25,10 +26,21 @@ def drain():
     pytest.fail("unexpected work")
 
 
-def test_independent_calls_then_peer_feedback(ready, setup, server, repo, monkeypatch):
+def test_independent_calls_then_peer_feedback(ready, setup, repo, monkeypatch):
     bid, item, prompts = ready
-    _post(server + "/api/studio/prepare", dict(board=bid, worker="reader", adaptive=True,
-          parallel=8, max_tokens=2400), dashboard.TOKEN)
+    # Let the real dashboard prepare the draft. Stop its poller before the
+    # test takes over as coordinator to exercise a specific completion order.
+    with dashboard.make_server(0) as srv:
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            _post(f"http://127.0.0.1:{srv.server_port}/api/studio/prepare",
+                  dict(board=bid, worker="reader", adaptive=True, parallel=8, max_tokens=2400),
+                  dashboard.TOKEN)
+        finally:
+            srv.shutdown()
+            thread.join()
+
     assert not prompts and not coordinator.claim()
     assert state(bid)["collaboration"]["wave"] == 0
     studio.note(bid, "failure", "Practice is too fast", item=item)
@@ -39,7 +51,7 @@ def test_independent_calls_then_peer_feedback(ready, setup, server, repo, monkey
     with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = [j for j in pool.map(lambda _: coordinator.claim(), range(4)) if j]
     assert len(jobs) == 2
-    coordinator.perform(jobs[0])
+    assert coordinator.perform(jobs[0]).status == "answered"
     assert not coordinator.claim()
     original = engine.run_worker
     def pause_in_flight(*args, **kwargs):

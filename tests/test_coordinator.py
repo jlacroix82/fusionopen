@@ -1,6 +1,7 @@
 import datetime as dt
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -35,6 +36,28 @@ def create(**kw):
 def submit(cfg, key=None, task="add a line", **kw):
     p = cfg.projects["demo"]
     return queue.submit(cfg, make_plan(cfg, task, p, workers=["edit"]), p, task, key=key, **kw)
+
+
+def test_ledger_simultaneous_first_open_and_repair(fo_home):
+    barrier = threading.Barrier(8, timeout=20)
+
+    def open_and_write(n):
+        barrier.wait()
+        with ledger.db(write=True) as con:
+            assert ledger._required_objects() <= ledger._objects(con)
+            con.execute("insert into kv values (?,?)", (f"first-{n}", "ok"))
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(open_and_write, range(8)))
+        with ledger.db(write=True) as con:
+            con.execute("drop trigger trace_transition")
+            con.execute("drop index trace_by_project")
+        list(pool.map(open_and_write, range(8, 16)))
+    with ledger.db(write=True) as writer:
+        # A steady-state reader must not attempt a schema write.
+        with ledger.db() as reader:
+            assert reader.execute("select count(*) from kv where k like 'first-%'").fetchone()[0] == 16
+        assert writer.execute("pragma integrity_check").fetchone()[0] == "ok"
 
 
 def test_concurrent_submission_claim_and_recovery(lab):

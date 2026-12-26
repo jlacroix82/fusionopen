@@ -16,6 +16,12 @@ from .test_phase3 import _post, server
 from .test_studio import board, setup
 
 
+@pytest.fixture(autouse=True)
+def enable_home_devices(fo_home):
+    from fusionopen import features
+    features.change("home_devices", True)
+
+
 def profile(did, revision=0, access="approved", roles=None, **kwargs):
     return registry.save("lab", "server", roles or ["compute"], access=access, id=did,
                          revision=revision, **kwargs)

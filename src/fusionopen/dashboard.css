@@ -31,6 +31,11 @@ header {background:var(--card); border-bottom:1px solid var(--line)}
 .logo,.icon {background:var(--soft); color:var(--accent); display:grid; place-items:center; width:34px; height:34px; border-radius:10px; flex:none}
 .logo {background:var(--accent); color:var(--on)}
 nav {gap:3px;overflow-x:auto}
+.brand,#service {flex:none; white-space:nowrap}
+@media(min-width:1221px) {
+  .bar {gap:16px}
+  .bar nav button {padding-inline:7px;font-size:13px}
+}
 nav button {white-space:nowrap;flex:none}
 #cp-nav {margin-bottom:16px}
 #cp-nav [aria-pressed=true] {background:var(--soft);border-color:var(--accent);color:var(--accent)}
@@ -331,3 +336,14 @@ pre {background:var(--bg); padding:14px; max-height:420px; overflow:auto; border
   #traces :is(#tr-cards,#tr-runs) td {display:grid;grid-template-columns:40% 1fr;gap:7px;border:none;padding:4px 0;overflow-wrap:anywhere}
   #traces td[data-label]::before {content:attr(data-label);color:var(--muted);font-size:12px}
 }
+
+.feature-list {max-width:830px}
+.feature-list>p {margin-bottom:16px}
+.feature {border-top:1px solid var(--line); padding:18px 0; gap:18px}
+.feature small,.adaptive-form small,.adaptive-progress small {display:block; margin-top:4px}
+.feature [role=switch] {width:76px; flex:none; border-radius:18px; padding:6px 10px; font-weight:600}
+.feature [aria-checked=true] {background:var(--ok); color:var(--on); border-color:var(--ok)}
+.adaptive-form {border-top:1px solid var(--line); margin-top:16px; padding-top:14px}
+.adaptive-form button {margin-top:12px}
+.adaptive-progress {background:var(--bg); border-radius:10px; padding:12px 16px; margin:14px 0}
+.adaptive-progress progress {display:block; width:100%; margin:8px 0; accent-color:var(--accent)}

@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import pytest
 
 from fusionopen import audit, config, engine, ledger, orchestrator, worktree
 from fusionopen.adapters import run_worker
-from fusionopen.adapters.acp_client import handshake, run_acp
+from fusionopen.adapters.acp_client import AcpClient, AcpDisconnected, handshake, run_acp
 from fusionopen.cli import main
 
 from .conftest import write_config
@@ -74,7 +75,39 @@ def test_acp_timeout_cancels(fo_home, folder):
 def test_acp_agent_crash_is_reported(fo_home, folder):
     res = run_acp(worker("a", "crash"), "x", folder)
     assert not res.ok
-    assert "exited" in res.output
+    assert res.exit_code == 3 and "exited with code 3" in res.output
+
+
+def test_acp_disconnect_during_send(fo_home, folder, monkeypatch):
+    # Force the other ordering of a crash, regardless of reader thread speed.
+    original = AcpClient._send
+
+    def send(client, message):
+        original(client, message)
+        if message.get("method") == "session/new":
+            assert client.proc.wait(timeout=5) == 3
+            raise AcpDisconnected("broken pipe")
+
+    monkeypatch.setattr(AcpClient, "_send", send)
+    result = run_acp(worker("a", "late_crash"), "x", folder)
+    assert not result.ok and "exited with code 3" in result.output
+
+
+def test_acp_failed_write_releases_request_and_eof_rejects_new_calls(fo_home, folder, monkeypatch):
+    client = AcpClient([sys.executable, AGENT, "edit"], folder, dict(os.environ))
+    try:
+        def broken_write(_):
+            raise BrokenPipeError("closed")
+
+        monkeypatch.setattr(client.proc.stdin, "write", broken_write)
+        with pytest.raises(AcpDisconnected, match="closed its input"):
+            client.request("initialize", {}, timeout=1)
+        assert not client._pending
+    finally:
+        client.close()
+    with pytest.raises(AcpDisconnected, match="exited"):
+        client.request("session/new", {}, timeout=1)
+    assert not client._pending
 
 
 def test_acp_ignores_stdout_noise(fo_home, folder):

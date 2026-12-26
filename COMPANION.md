@@ -1,5 +1,7 @@
 # Companion for a phone, tablet or Cherry Studio
 
+> From 0.26, use [Settings](SETTINGS.md) on the coordinator. Turn on **Companion media** to share or mark images and clips.
+
 With the usage permission and explicit owner sharing, the **Inference** tab
 shows [advisory routing and saved replay summaries](INFERENCE.md). The
 same report appears in the existing read-only `model_usage` MCP tool.

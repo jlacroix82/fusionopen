@@ -5,6 +5,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 
 import pytest
 
@@ -46,21 +47,33 @@ def test_scheduler_runs_due_item_into_inbox(fo_home, fake_agents, repo):
     s = schedule.Scheduler()
     assert s.tick(dt.datetime(2026, 12, 8, 3, 0)) == []
     assert s.tick(dt.datetime(2026, 12, 8, 2, 0)) == [item["id"]]
-    for _ in range(100):
-        if not s.running:
-            break
+    # Hosted Windows runners can spend several seconds starting Git and
+    # Python. Check the completed job, never a partially written inbox.
+    deadline = time.monotonic() + 30
+    while s.running and time.monotonic() < deadline:
         time.sleep(0.05)
+    assert not s.running, "scheduled job did not finish"
     inbox = ledger.inbox()
     assert len(inbox) == 1 and inbox[0]["status"] == "ready"  # unattended work never self-merges
     assert schedule.remove(item["id"]) and schedule.load() == []
 
 
+@contextmanager
+def serving_dashboard():
+    with dashboard.make_server(0) as srv:
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{srv.server_port}"
+        finally:
+            srv.shutdown()
+            thread.join()
+
+
 @pytest.fixture
 def server(fo_home):
-    srv = dashboard.make_server(0)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{srv.server_port}"
-    srv.shutdown()
+    with serving_dashboard() as url:
+        yield url
 
 
 def _post(url, body, token):
@@ -107,11 +120,10 @@ def test_dashboard_runs_task_and_merges(server, fo_home, fake_agents, repo):
     main(["project", "add", str(repo), "--name", "demo"])
     r = _post(server + "/api/task", {"task": "append a line", "project": "demo", "workers": "w"}, dashboard.TOKEN)
     assert r["started"]
-    for _ in range(100):
-        inbox = ledger.inbox()
-        if inbox:
-            break
+    deadline = time.monotonic() + 30
+    while not (inbox := ledger.inbox()) and time.monotonic() < deadline:
         time.sleep(0.05)
+    assert len(inbox) == 1 and inbox[0]["status"] == "ready"
     rid = inbox[0]["id"]
     diff = json.loads(urllib.request.urlopen(f"{server}/api/diff/{rid}").read())["diff"]
     assert "+edited" in diff

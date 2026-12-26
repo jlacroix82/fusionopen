@@ -6,11 +6,21 @@ import re
 import time
 import uuid
 
-from . import ledger, onboarding
+from . import features as switches, ledger, onboarding
 
 ROLES = ("compute", "sense", "act", "store", "interface")
 KINDS = ("computer", "server", "accelerator", "phone", "tablet", "sbc", "microcontroller",
          "sensor", "appliance", "gateway", "storage", "wearable", "other")
+HOME_KINDS = ("sensor", "appliance", "microcontroller", "wearable")
+HOME_ROLES = ("sense", "act")
+
+
+def choices(db=None):
+    if switches.enabled("home_devices", db):
+        return ROLES, KINDS
+    return tuple(r for r in ROLES if r not in HOME_ROLES), tuple(k for k in KINDS if k not in HOME_KINDS)
+
+
 NETWORKS = ("wired", "wifi", "cellular", "offline")
 TTL = 90
 DEFAULT_ROLES = '["compute"]'
@@ -47,6 +57,8 @@ def _current(db, did):
     peer = db.execute("select name from devices where id=? and state='approved'", (did,)).fetchone()
     if not peer and (not row or not did.startswith("node-")):
         raise ValueError("unknown or unapproved device")
+    if row and (row["kind"] in HOME_KINDS or set(json.loads(row["roles"])).intersection(HOME_ROLES)):
+        switches.require("home_devices", db)
     return peer, row["revision"] if row else 0
 
 
@@ -64,6 +76,8 @@ def save(name, kind, roles, *, location="", features=None, notes="", access="map
         raise ValueError("use up to 16 simple capability tags, e.g. motion or speech-to-text")
     limits = _validate({} if limits is None else limits, policy=True)
     with ledger.db(write=True) as db:
+        if kind in HOME_KINDS or set(roles).intersection(HOME_ROLES):
+            switches.require("home_devices", db)
         peer, current = _current(db, id) if id is not None else (None, 0)
         if type(revision) is not int or revision != current:
             raise ValueError("device changed, reload before editing")
@@ -212,12 +226,20 @@ def listing(role="", kind="", offset=0, limit=12, query=""):
     params = (DEFAULT_ROLES, role, json.dumps(role), kind, kind, query, query)
     with ledger.db() as db:
         db.execute("begin")
-        total = db.execute("select count(*) from (" + _CATALOG + ")", params).fetchone()[0]
-        page = db.execute(_CATALOG + " order by c.name collate nocase,c.id limit ? offset ?",
+        roles, kinds = choices(db)
+        if (role and role not in roles) or (kind and kind not in kinds):
+            switches.require("home_devices", db)
+        catalog = _CATALOG
+        if roles != ROLES:
+            catalog += """ and c.kind not in (select value from json_each(?))
+                and not exists (select 1 from json_each(c.roles) where value in (select value from json_each(?)))"""
+            params += (json.dumps(HOME_KINDS), json.dumps(HOME_ROLES))
+        total = db.execute("select count(*) from (" + catalog + ")", params).fetchone()[0]
+        page = db.execute(catalog + " order by c.name collate nocase,c.id limit ? offset ?",
                           (*params, limit, offset))
         entries = [_entry(row) for row in page]
     return dict(devices=entries, total=total, offset=offset, next=offset + limit if offset + limit < total else None,
-                roles=ROLES, kinds=KINDS, status_ttl=TTL)
+                roles=roles, kinds=kinds, status_ttl=TTL)
 
 
 def public_page(role, kind, offset, limit):

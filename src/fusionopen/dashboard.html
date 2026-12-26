@@ -24,12 +24,24 @@
       <button data-page="briefing">Briefing</button>
       <button data-page="companion">Companion</button>
       <button data-page="history">Activity</button>
+      <button data-page="settings">Settings</button>
     </nav>
     <span id="service" class="pill">Connecting</span>
   </div>
 </header>
 <main class="wrap">
   <div id="notice" role="status" hidden></div>
+  <div id="settings" class="page" hidden>
+    <div class="section-head"><div><h1>Settings</h1>
+      <p>Changes apply to this coordinator, including connected clients.</p></div></div>
+    <section class="feature-list">
+      <div class="between"><h2>Optional integrations</h2><span class="pill" id="feature-count"></span></div>
+      <p>All start off. Model routing, compute workers, Studio and project checks stay available.</p>
+      <div id="feature-options"></div>
+      <small>Turning a feature off keeps existing records. Turning it back on restores access under any
+        permissions that are still valid. No new permissions are granted.</small>
+    </section>
+  </div>
   <div id="readiness" class="page" hidden>
     <div class="section-head"><div><h1>Project readiness</h1>
       <p>Give Codex, Claude, Hermes and local workers the same starting point.</p></div>
@@ -207,7 +219,7 @@
       <small>Tool detection checks PATH. Only approved capabilities can receive a handoff. Replay eligibility uses a separate benchmark.</small>
     </section>
     <div class="columns"><section><h2>Resources</h2><div id="fullmap"></div></section>
-      <aside><section><h2>Register a NOCA desktop</h2>
+      <aside><section data-feature="desktop_control" hidden><h2>Register a NOCA desktop</h2>
         <form id="register-desktop">
           <label>Local profile name<input required name="profile" maxlength="64" placeholder="render-01"></label>
           <small>Reads controller.json, ca.pem and token from controllers/NAME in the coordinator home. Keep credentials on that machine.</small>
@@ -308,6 +320,10 @@
       <label>Task<textarea name="task" required rows="3" maxlength="2000"></textarea></label>
       <h3>Files for this item</h3><div id="item-files"></div>
       <div id="item-after"></div>
+      <label id="test-owner" hidden>Independent test author
+        <select id="test-author" name="test_author"></select>
+        <small>Reserve this editor for tests. Use separate files and choose the implementation under Wait for.</small>
+      </label>
       <label>Alternative group <small>Optional. The first passing version wins within this group.</small>
         <input name="contest" maxlength="80"></label>
       <div class="foot"><button class="primary">Add item</button></div>
@@ -370,7 +386,7 @@
       <div class="columns"><div>
         <section><h2>Connected clients</h2><p>Each key is limited to the selected project. Revoking a key also ends its browser session.</p>
           <div id="cp-keys"></div></section>
-        <section><h2>Private captures</h2><p>Share selected evidence with clients granted capture access. Cherry receives titles and metadata only.</p>
+        <section data-feature="media_sharing" hidden><h2>Private captures</h2><p>Share selected evidence with clients granted capture access. Cherry receives titles and metadata only.</p>
           <form id="cp-publish"><label>Evidence<select name="artifact" required></select></label>
             <label>Display title<input name="title" required maxlength="100" placeholder="Breakwater · morning replay"></label>
             <div class="actions"><button class="primary">Share with authorized clients</button></div></form>
@@ -384,10 +400,10 @@
           <label>Expires in<select name="hours"><option value="1">1 hour</option><option value="24" selected>24 hours</option><option value="168">7 days</option><option value="720">30 days</option></select></label>
           <label><input type="checkbox" checked disabled> Project progress</label>
           <label><input type="checkbox" name="scopes" value="usage"> Model names and measurements</label>
-          <label><input type="checkbox" name="scopes" value="media"> <span id="cp-media-label">View shared captures</span></label>
+          <label data-feature="media_sharing" hidden><input type="checkbox" name="scopes" value="media"> <span id="cp-media-label">View shared captures</span></label>
           <label id="cp-review"><input type="checkbox" name="scopes" value="review"> Read and decide completed handoffs</label>
           <fieldset id="cp-extra"><legend>Optional phone controls</legend>
-            <label><input type="checkbox" name="scopes" value="directions"> Send directions and mark shared captures</label>
+            <label><input type="checkbox" name="scopes" value="directions"> Send directions<span data-feature="media_sharing" hidden> and mark shared captures</span></label>
             <label><input type="checkbox" name="scopes" value="choices"> Answer Studio choices and unblock active edits</label>
             <label><input type="checkbox" name="scopes" value="chat"> Queue local advice requests</label>
             <label hidden>Advice specialist<select name="profile" disabled></select></label>

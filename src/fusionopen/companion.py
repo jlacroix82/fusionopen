@@ -9,6 +9,7 @@ import secrets
 import time
 import uuid
 
+from . import features
 from . import artifacts, config, coordinator, insights, ledger, team
 
 BROWSER = "browser"
@@ -51,6 +52,8 @@ def issue(project, label, client, scopes=(), hours=24, board="", profile=""):
     now, gid, key = int(time.time()), _id(), secrets.token_urlsafe(32)
     expires = now + hours * 3600
     with ledger.db(write=True) as db:
+        if "media" in scopes:
+            features.require("media_sharing", db)
         db.execute("insert into companion_keys values(?,?,?,?,?,?,?,?,?,null)",
                    (gid, project, _binding(project), label, client, json.dumps(sorted(set(scopes))),
                     _digest(key), now, expires))
@@ -87,6 +90,8 @@ def authorize(db, token, client, *, session=False, need=None):
     except (ValueError, OSError):
         raise PermissionError from None
     scopes = json.loads(row["scopes"])
+    if "media" in scopes and not features.enabled("media_sharing", db):
+        scopes.remove("media")
     if binding != row["binding"] or (need and need not in scopes):
         raise PermissionError
     return dict(id=row["id"], project=row["project"], scopes=scopes, expires=row["expires"])
@@ -130,6 +135,7 @@ def _check_media(db, obj):
 
 def publish(project, artifact, title):
     """Only the owner can share a particular evidence object. No directory access."""
+    features.require("media_sharing")
     title = team._text(title, 100)
     _binding(project)
     with ledger.db() as db:
@@ -137,6 +143,7 @@ def publish(project, artifact, title):
         _, mime = _check_media(db, obj)
     ident = _id()
     with ledger.db(write=True) as db:
+        features.require("media_sharing", db)
         if obj != artifacts.lookup(db, artifact, project):
             raise ValueError("capture changed")
         if not db.execute("insert or ignore into companion_media values(?,?,?,?,?,?,?)",
@@ -171,6 +178,8 @@ def capture(sid, media):
 
 
 def _catalog(db, project, *, owner=False):
+    if not features.enabled("media_sharing", db):
+        return []
     rows = db.execute("""select m.id,m.title,m.created,m.mime,a.size,a.id artifact
         from companion_media m join artifacts a on a.id=m.artifact and a.digest=m.digest
         where a.kind='evidence' and m.project=? and a.project=m.project order by m.created desc""", (project,))

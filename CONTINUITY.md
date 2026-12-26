@@ -1,5 +1,8 @@
 # Studio 0.12 · Local proposals and project handoffs
 
+See [adaptive rounds and independent test editors](COLLABORATION.md) in 0.26.
+Review [optional integrations](SETTINGS.md) before using graphics and media tools.
+
 ## Plan without starting work
 
 Create a draft with [Studio](STUDIO.md) and add its items. Pick an enabled,

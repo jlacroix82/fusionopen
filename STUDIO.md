@@ -1,5 +1,8 @@
 # Studio · FusionOpen 0.12
 
+See [adaptive rounds and independent test editors](COLLABORATION.md) in 0.26.
+Review [optional integrations](SETTINGS.md) before using graphics and media tools.
+
 [GPU workstations](GPU.md) can run approved replays on a draft board. Use
 **Plan replay** to check the target frame rate and preview availability.
 

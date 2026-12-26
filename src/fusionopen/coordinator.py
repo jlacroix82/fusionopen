@@ -249,7 +249,7 @@ def _candidates(con, job_id=None, *, pooled_only=False):
         reason = ""
         holders = paths.get(row["workspace"])
         if plan.pattern == "swarm" and not swarm.eligible(con, row["id"]):
-            reason = "Proposal round paused or expired"
+            reason = "Proposal round paused, expired or waiting for another wave"
         elif row["studio"] and (row["board_state"] != "running" or row["deadline"] <= time.time()):
             reason = "Studio paused or expired"
         elif not row["shared"] and holders and not (row["studio"] and holders == {row["studio"]}):

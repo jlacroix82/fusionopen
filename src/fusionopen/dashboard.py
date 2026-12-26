@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, quote, urlparse
 
+from . import features
 from . import (artifacts, audit, briefing, config, coordinator, desktops, director, engine, evidence, fleet,
                gpu, hardware, inventory, ledger, objectives, schedule, studio, team, visual, worktree)
 from .adapters import cli_agent
@@ -38,6 +39,7 @@ def state() -> dict:
                                 cfg.providers.get(w.provider, {}).get("kind") == "loopback")
         workers.append(row)
     return {
+        "features": features.report(),
         "orchestrator": cfg.orchestrator,
         "workers": workers,
         "projects": [{"name": p.name, "path": str(p.path), "test": p.test, "isolation": p.isolation,
@@ -181,6 +183,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("expected an object")
+            if path == "/api/features":
+                return self._send(200, features.change(**body))
             if path.startswith("/api/trace/"):
                 from . import traces
                 actions = {"report": traces.report, "replay": traces.replay, "dataset": traces.dataset}
@@ -244,7 +248,10 @@ class Handler(BaseHTTPRequestHandler):
                     data, kind = continuity.preview(body["pid"], body["side"])
                     return self._send(200, data, kind)
                 if path == "/api/studio/prepare":
-                    return self._send(200, swarm.prepare(body["board"], body["worker"], minutes=body.get("minutes", 60)))
+                    allowed = {"board", "worker", "minutes", "adaptive", "tester", "max_tokens", "parallel"}
+                    if set(body) - allowed:
+                        raise ValueError("unknown preparation option")
+                    return self._send(200, swarm.prepare(**body))
                 op = path.removeprefix("/api/studio/")
                 if op in operations:
                     return self._send(200, {"result": operations[op](**body)})

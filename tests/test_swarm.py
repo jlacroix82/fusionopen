@@ -182,6 +182,8 @@ def test_verified_handoff_and_private_git(ready, tmp_path, repo):
 
 
 def test_visual_pairs_and_memory(ready, tmp_path, fo_home):
+    from fusionopen import features
+    features.change("visual_qa", True)
     bid, _, _ = ready
     a, b = tmp_path / "a.png", tmp_path / "b.png"
     ids = []

@@ -6,6 +6,7 @@ Behaviour is picked by the first argument:
   limit    fail the prompt with a usage-limit error
   hang     never finish the prompt until session/cancel arrives
   crash    exit right after initialize
+  late_crash  exit when the client requests a session
   noisy    print a log line on stdout before speaking the protocol, then behave like edit
 """
 
@@ -110,6 +111,8 @@ def main():
             if MODE == "crash":
                 sys.exit(3)
         elif method == "session/new":
+            if MODE == "late_crash":
+                sys.exit(3)
             sid = f"s{len(SESSIONS) + 1}"
             SESSIONS[sid] = params["cwd"]
             send({"id": rid, "result": {"sessionId": sid}})

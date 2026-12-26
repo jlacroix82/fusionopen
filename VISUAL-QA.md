@@ -1,5 +1,7 @@
 # Studio visual QA
 
+> From 0.26, use [Settings](SETTINGS.md) on the coordinator. Turn on **Studio visual QA** to inspect captures and **NOCA desktop control** for desktop capture.
+
 For automatic GPU selection and dedicated, on-demand NOCA sessions see
 [GPU workstations](GPU.md). The manual grants below are independent.
 

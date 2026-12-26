@@ -158,6 +158,9 @@ def _attempt(cfg, project, job, b, s, item):
         context["quality_limits"] = b["gate"]["rules"]
     if s["role"] == "edit":
         from . import swarm
+        if item["test_author"]:
+            context["role"] = ("Independent regression test author. Add a test for the stated risk using only "
+                               "the approved test files. Do not weaken assertions or change the implementation.")
         context["untrusted_advice"] = swarm.advice(b["id"], item["id"])
     if s["role"] == "scout":
         return _discover(cfg, job, b, context)
@@ -205,7 +208,8 @@ def _advance(con, b, s, item, result):
         # Only a known failed call can be automatically replaced, at most once per item.
         if result.state == "replacement":
             tries = con.execute("select count(*) from studio_jobs where item=? and role='edit'", (iid,)).fetchone()[0]
-            if tries >= 2 or len(b["editors"]) < 2 or b["attempts"] >= b["budget"]:
+            testers = {i["test_author"] for i in b["items"] if i["test_author"]}
+            if item["test_author"] or tries >= 2 or len(b["editors"]) - len(testers) < 2 or b["attempts"] >= b["budget"]:
                 result.state = "held"
         con.execute("update studios set width=max(1,width/2) where id=?", (bid,))
         con.execute("update studio_items set state=?,reason=? where id=?",

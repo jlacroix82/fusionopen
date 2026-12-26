@@ -6,7 +6,8 @@ import json
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from functools import cache
 
 from .config import home
 
@@ -200,6 +201,18 @@ create table if not exists swarms (
   board text primary key, worker text not null, scope text not null, revision text not null,
   state text not null, minutes integer not null, deadline real, created real not null
 );
+create table if not exists collaborations (
+  board text primary key, tester text not null, tester_scope text not null,
+  max_tokens integer not null, parallel integer not null, width integer not null,
+  wave integer not null default 0, stop text
+);
+create table if not exists studio_test_authors (
+  item text primary key, worker text not null
+);
+create table if not exists collaboration_steps (
+  board text not null, slot integer not null, worker text not null, phase text not null,
+  wave integer, outcome text, tokens integer, primary key(board,slot)
+);
 create table if not exists briefs (
   board text not null, slot integer not null, item text not null, subject text not null,
   role text not null, task text not null, prefix text not null, job text unique,
@@ -362,13 +375,32 @@ end;
 """
 
 
+def _objects(con):
+    return frozenset((r[0], r[1]) for r in con.execute(
+        "select type,name from sqlite_master where name not glob 'sqlite_*'"))
+
+
+@cache
+def _required_objects():
+    # Derive the manifest from the actual DDL so new tables, indexes and
+    # triggers participate automatically, including on partial upgrades.
+    with closing(sqlite3.connect(":memory:")) as template:
+        template.executescript(SCHEMA)
+        return _objects(template)
+
+
 @contextmanager
 def db(*, write: bool = False):
-    home().mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(home() / "ledger.sqlite", timeout=30)
+    folder = home()
+    folder.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(folder / "ledger.sqlite", timeout=30)
     con.row_factory = sqlite3.Row
-    con.executescript(SCHEMA)
     try:
+        # Never run DDL on ordinary reads. Concurrent first opens can all
+        # observe a missing table, so serialize the entire idempotent script
+        # across processes and publish it in one transaction.
+        if not _required_objects() <= _objects(con):
+            con.executescript("begin immediate;\n" + SCHEMA + "\ncommit;")
         if write:
             con.execute("begin immediate")
         yield con

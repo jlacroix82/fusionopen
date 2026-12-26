@@ -29,7 +29,8 @@ def _row(con, bid):
 
 def _items(con, bid):
     return [dict(r) | {k: json.loads(r[k]) for k in ("files", "requires")}
-            for r in con.execute("select * from studio_items where studio=? order by rowid", (bid,))]
+            for r in con.execute("""select i.*,t.worker test_author from studio_items i
+                left join studio_test_authors t on t.item=i.id where studio=? order by i.rowid""", (bid,))]
 
 
 def event(con, bid, kind, detail, *, item=None, job=None, target=None):
@@ -89,7 +90,7 @@ def _key(text):
     return " ".join(text.casefold().split())
 
 
-def insert(con, b, task, files, after=(), contest=None):
+def insert(con, b, task, files, after=(), contest=None, *, test_author=None):
     task = _text(task)
     files = scope.paths(files)
     if not set(files) <= set(b["files"]):
@@ -103,7 +104,14 @@ def insert(con, b, task, files, after=(), contest=None):
     if not set(after) <= {i["id"] for i in items}:
         raise ValueError("prerequisites must already exist on this board")
     contest = _text(contest, 80) if contest is not None else None
+    if test_author is not None:
+        authors = {i["test_author"] for i in items if i["test_author"]}
+        if (test_author not in b["editors"] or b["deadline"] or contest
+                or len(authors | {test_author}) >= len(b["editors"])):
+            raise ValueError("reserve an approved test editor before starting and keep a separate implementation editor")
     for i in items:
+        if bool(i["test_author"]) != bool(test_author) and set(files).intersection(i["files"]):
+            raise ValueError("keep test-author files separate from implementation files")
         if contest and contest == i["contest"]:
             if (files, after) != (i["files"], i["requires"]) or i["state"] in ("integrated", "superseded"):
                 raise ValueError("alternatives must share files and prerequisites in an open contest")
@@ -113,18 +121,21 @@ def insert(con, b, task, files, after=(), contest=None):
     con.execute("""insert into studio_items(id,studio,task,files,requires,contest,state)
                    values(?,?,?,?,?,?,'waiting')""",
                 (iid, b["id"], task, json.dumps(files), json.dumps(after), contest))
+    if test_author:
+        con.execute("insert into studio_test_authors values(?,?)", (iid, test_author))
+        event(con, b["id"], "test.author", test_author, item=iid)
     event(con, b["id"], "posted", task, item=iid)
     return iid
 
 
-def add(bid, task, files, *, after=(), contest=None):
+def add(bid, task, files, *, after=(), contest=None, test_author=None):
     with ledger.db(write=True) as con:
         b = _row(con, bid)
         if b["state"] not in ("draft", "paused", "idle"):
             raise ValueError("pause the studio before changing its backlog")
         if con.execute("select 1 from swarms where board=? and state in ('running','paused')", (bid,)).fetchone():
             raise ValueError("finish the proposal round before changing the backlog")
-        return insert(con, b, task, files, after, contest)
+        return insert(con, b, task, files, after, contest, test_author=test_author)
 
 
 def note(bid, kind, detail, *, item=None, target=None):
@@ -230,7 +241,8 @@ def _report(bid, limit=50):
     with ledger.db() as con:
         con.execute("begin")
         b = _snapshot(con, bid, max(1, min(limit, 500)))
-        from . import continuity, studio_quality, swarm, visual
+        from . import collaboration, continuity, studio_quality, swarm, visual
+        b["evaluation"] = collaboration.evaluation(con, bid)
         b["swarm"] = swarm.report(con, bid)
         b["library"] = continuity.library(con, bid)
         b["visual"] = visual.report(con, bid)
@@ -306,10 +318,14 @@ def fill(con, cfg, bid):
     elsewhere = {name for row in con.execute("select plan from jobs where state in ('running','uncertain','deciding')")
                  for name in json.loads(row["plan"])["workers"]}
 
+    from . import collaboration
+    test_authors = {i["test_author"] for i in items if i["test_author"]}
+    performance = collaboration.editor_cost(con, bid, jobs, items) if collaboration.policy(con, bid) else {}
+
     def rank(name):
         route = cfg.workers[name]
         blocked = route.pool and cluster.blocked(pools, {route.pool: route.units}, "batch")
-        return name in cooling, bool(blocked), name in elsewhere, used.count(name)
+        return name in cooling, bool(blocked), name in elsewhere, performance.get(name, 0), used.count(name)
 
     reserved = [i for i in items if i["state"] in ("editing", "candidate", "reviewing")]
     complete = {i["id"] for i in items if i["state"] in ("integrated", "superseded")}
@@ -325,10 +341,11 @@ def fill(con, cfg, bid):
         if any(set(i["files"]).intersection(r["files"]) and
                not (i["contest"] and i["contest"] == r["contest"]) for r in reserved):
             continue
-        choices = [n for n in available if n != i["author"]]
-        if not choices and i["author"] and len(b["editors"]) > 1:
+        allowed = [i["test_author"]] if i["test_author"] else [e for e in b["editors"] if e not in test_authors]
+        choices = [n for n in available if n in allowed and (n != i["author"] or len(allowed) == 1)]
+        if not choices:
             continue
-        worker = min(choices or available, key=rank)
+        worker = min(choices, key=rank)
         _send(con, cfg, b, worker, "edit", i)
         available.remove(worker)
         busy.add(worker)

@@ -15,9 +15,10 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.name }} / py${{ matrix.python }}
+    name: ${{ matrix.name }} / py${{ matrix.python }}${{ matrix.part && format(' / {0} of 3', matrix.part) || '' }}
     runs-on: ${{ matrix.os }}
-    # The Windows matrix can spend most of 20 minutes running the test suite alone.
+    # Git subprocesses saturate a single hosted Windows VM. Split the complete
+    # collection across three runners on each Windows architecture.
     timeout-minutes: ${{ startsWith(matrix.os, 'windows-') && 35 || 20 }}
     strategy:
       fail-fast: false
@@ -26,10 +27,18 @@ jobs:
           - { name: linux-x64,     os: ubuntu-latest,    python: "3.11" }
           - { name: linux-x64,     os: ubuntu-latest,    python: "3.13" }
           - { name: linux-arm64,   os: ubuntu-24.04-arm, python: "3.13" }
-          - { name: windows-x64,   os: windows-latest,   python: "3.11" }
-          - { name: windows-x64,   os: windows-latest,   python: "3.13" }
-          - { name: windows-x86,   os: windows-latest,   python: "3.13", arch: x86 }
-          - { name: windows-arm64, os: windows-11-arm,   python: "3.13" }
+          - { name: windows-x64,   os: windows-latest,   python: "3.11", part: 1 }
+          - { name: windows-x64,   os: windows-latest,   python: "3.11", part: 2 }
+          - { name: windows-x64,   os: windows-latest,   python: "3.11", part: 3 }
+          - { name: windows-x64,   os: windows-latest,   python: "3.13", part: 1 }
+          - { name: windows-x64,   os: windows-latest,   python: "3.13", part: 2 }
+          - { name: windows-x64,   os: windows-latest,   python: "3.13", part: 3 }
+          - { name: windows-x86,   os: windows-latest,   python: "3.13", arch: x86, part: 1 }
+          - { name: windows-x86,   os: windows-latest,   python: "3.13", arch: x86, part: 2 }
+          - { name: windows-x86,   os: windows-latest,   python: "3.13", arch: x86, part: 3 }
+          - { name: windows-arm64, os: windows-11-arm,   python: "3.13", part: 1 }
+          - { name: windows-arm64, os: windows-11-arm,   python: "3.13", part: 2 }
+          - { name: windows-arm64, os: windows-11-arm,   python: "3.13", part: 3 }
           - { name: macos-arm64,   os: macos-latest,     python: "3.13" }
     defaults:
       run:
@@ -53,6 +62,8 @@ jobs:
         if: matrix.name == 'linux-x64' || matrix.name == 'windows-arm64'
         run: python -m pip install --prefer-binary -e ".[companion]"
       - name: Test
+        env:
+          PYTEST_ADDOPTS: ${{ matrix.part && format('-p tests.ci_shard --ci-part={0}', matrix.part) || '' }}
         run: python -m pytest -q -rfE 2>&1 | tee "$RUNNER_TEMP/step.log"; exit ${PIPESTATUS[0]}
       - name: CLI smoke test
         env:

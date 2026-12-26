@@ -10,6 +10,8 @@ from fusionopen.cli import main
 
 @pytest.fixture(autouse=True)
 def projects(fo_home, tmp_path):
+    from fusionopen import features
+    features.change("media_sharing", True)
     config.save_projects({p: config.Project(p, tmp_path / p, isolation="none") for p in ("Demo", "Other")})
 
 

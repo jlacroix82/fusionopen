@@ -14,6 +14,12 @@ if needed, and leaves a branch for you to review.
   lead by calling FusionOpen over MCP.
 - **Persistent objectives.** Queue approved milestones, test each checkpoint and
   inspect the evidence before merging. See the [coordinator guide](COORDINATOR.md).
+- **Adaptive collaboration in 0.26.** [Prepare a local Studio round](COLLABORATION.md)
+  with a blind test designer, peer challenges, bounded feedback and metered waves.
+  Assign independent test editors and measure checked integrations per million tokens.
+- **Optional integrations in 0.26.** [Owner settings](SETTINGS.md) start home inventory,
+  NOCA, graphics replay, visual QA, race telemetry and Companion media sharing off.
+  Use **Settings** or `fo features list` on each coordinator.
 - **Execution traces in 0.25.** [Replay a run and evaluate the team](TRACING.md).
   Inspect what happened at any step, compare matched checks, and review time, reported
   tokens and repeated prompts. Replay works offline and never launches workers.

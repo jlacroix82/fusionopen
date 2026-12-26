@@ -35,8 +35,8 @@ def link(reader, writer):
     session = gpu.connect(profile)
     try:
         if hello.get("auto") is True:
-            station = next(d for d in gpu.listing() if d["name"] == name)
-            if station["state"] == "needs benchmark":
+            station = next((d for d in gpu.listing() if d["name"] == name), None)
+            if station and station["state"] == "needs benchmark":
                 gpu.benchmark(name)
         _send(writer, {"connected": name})
         while True:

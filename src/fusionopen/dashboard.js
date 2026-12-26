@@ -437,7 +437,7 @@ async function loadRegistry() {
     $("#device-next").disabled=page.next==null;
     $("#device-prev").disabled=!page.offset;
     render("#device-list",page.devices.map(deviceCard).join("")||
-      "<p>Map a phone, computer or sensor, or adjust the filters.</p>");
+      "<p>Map a device or adjust the filters.</p>");
   } catch(error) {
     if(request===deviceRequest) {
       $("#device-count").textContent=error.message;
@@ -693,12 +693,41 @@ $("#sched").onsubmit = async e => {
   e.preventDefault();
   if (await action("schedule",Object.fromEntries(new FormData(e.target)))) e.target.reset();
 };
+function enabled(name) { return data?.features?.[name]?.enabled === true; }
+function featureSettings() {
+  const flags=Object.entries(data.features);
+  $("#feature-count").textContent=flags.filter(([,v])=>v.enabled).length+" of "+flags.length+" on";
+  render("#feature-options",flags.map(([id,v])=>
+    '<div class="between feature"><div><strong id="flag-'+esc(id)+'">'+esc(v.title)+'</strong>'+
+    '<small>'+esc(v.description)+'</small></div><button type="button" role="switch" data-toggle="'+esc(id)+
+    '" aria-labelledby="flag-'+esc(id)+'" aria-checked="'+v.enabled+'">'+(v.enabled?"On":"Off")+'</button></div>').join(""));
+  all("[data-feature]").forEach(el=>{
+    el.hidden=!enabled(el.dataset.feature);
+    if(el.hidden) el.querySelectorAll('input[type="checkbox"]').forEach(box=>box.checked=false);
+  });
+  if(!enabled("home_devices")) {
+    if(["sense","act"].includes($("#device-role").value)) $("#device-role").value="";
+    if(["appliance","sensor","microcontroller","wearable"].includes($("#device-kind").value)) $("#device-kind").value="";
+  }
+}
+$("#feature-options").onclick=async e=>{
+  const toggle=e.target.closest("[data-toggle]");
+  if(!toggle || toggle.disabled) return;
+  const name=toggle.dataset.toggle, next=!enabled(name);
+  if(next && !confirm("Enable "+data.features[name].title+" on this coordinator? Existing permissions may resume.")) return;
+  if(!next && ["gpu_replay","desktop_control"].includes(name) && !confirm("Turn off and cancel affected queued replays?")) return;
+  toggle.disabled=true;
+  await action("features",{name,enabled:next},"Settings updated");
+  toggle.disabled=false;
+  $("#feature-options [data-toggle='"+name+"']")?.focus();
+};
 async function refresh() {
   const token = ++pendingRefresh;
   try {
     const state = await api("state");
     if (token!==pendingRefresh) return;
     data = state;
+    featureSettings();
     $("#service").textContent = data.queue.paused ? "Dispatch paused" : "Coordinator online";
     $("#service").className = "pill "+(data.queue.paused?"warn":"ok");
     syncOptions();
@@ -1479,12 +1508,15 @@ itemForm.onsubmit=async e=>{
   e.preventDefault();
   const d=new FormData(itemForm);
   const result=await action("studio/add",{bid:itemForm.dataset.bid, task:d.get("task"),files:d.getAll("file"),
-    after:d.getAll("after"),contest:d.get("contest")||null});
+    after:d.getAll("after"),contest:d.get("contest")||null,test_author:d.get("test_author")||null});
   if(result) $("#item-setup").close();
 };
 function boardItem(b) {
   itemForm.reset();
   itemForm.dataset.bid=b.id;
+  $("#test-owner").hidden=b.editors.length<2 || !!b.deadline;
+  options($("#test-author"),b.editors.map(w=>[w,w]),"Regular edit");
+  $("#test-author").value="";
   render("#item-files",choices("file",b.files.map(p=>[p,p])));
   render("#item-after",b.items.length?"<h3>Wait for</h3>"+choices("after",b.items.map(i=>[i.id,i.task])):"");
   $("#item-setup").showModal();
@@ -1507,8 +1539,17 @@ function proposalView(b,stat) {
     if(b.state!=="draft" || !b.items.length || !routes.length) return "";
     return '<section><h2>Explore alternatives</h2><p>Draft four read-only briefs per item on a local model. No jobs start during preparation.</p>'+
       '<div class="line"><select id="sw-worker" aria-label="Local worker">'+routes.map(w=>'<option>'+esc(w.name)+'</option>').join("")+
-      '</select>'+button("sw-prepare",b.id,"Prepare proposals")+'</div></section>';
+      '</select>'+button("sw-prepare",b.id,"Prepare fixed round")+'</div>'+
+      '<details class="adaptive-form" data-group="adaptive"><summary>Adaptive collaboration</summary>'+
+      '<p>Start with a solution and a blind test design. Then challenge and refine using shared findings. Choose a separate model for stronger independence.</p>'+
+      '<div class="studio-limits"><label>Tester and challenger<select id="sw-tester"><option value="">Same route, fresh calls</option>'+
+      routes.map(w=>'<option>'+esc(w.name)+'</option>').join("")+'</select></label>'+
+      '<label>Maximum parallel calls<input type="number" min="1" max="128" value="4" id="sw-parallel"></label>'+
+      '<label>Reported token threshold<input type="number" min="1" max="1000000000" value="32000" id="sw-max"></label></div>'+
+      '<small>New calls stop at the threshold. Calls already in flight can exceed it. Unreported usage stops further work.</small>'+
+      button("sw-adaptive",b.id,"Prepare adaptive round","primary")+'</details></section>';
   }
+  const c=s.collaboration;
   const rows=s.briefs, draft=b.state==="draft", review=s.state==="review", paused=s.state==="paused";
   const count=state=>rows.filter(r=>r.state===state).length;
   const controls=(s.state==="running"?button("sw-hold",b.id,"Pause proposals"):"")+
@@ -1523,7 +1564,8 @@ function proposalView(b,stat) {
     return '<details class="brief-group" data-group="'+esc(i.id)+'"><summary><strong>'+esc(i.files.join(" · "))+
       '</strong><small>'+members.filter(r=>r.answer).length+' / '+members.length+' returned · '+kept+' selected</small></summary>'+
       members.map(r=>'<article class="studio-task"><div class="between"><strong>№ '+r.slot+' · '+esc(r.subject)+'</strong>'+
-      badge(r.selected?"selected":r.answer?"returned":r.state,r.selected?"ok":"")+'</div><small>'+esc(r.role)+'</small>'+
+      badge(r.selected?"selected":r.answer?"returned":r.state,r.selected?"ok":"")+'</div><small>'+esc(r.role)+(c?" · "+esc(r.worker)+" · "+esc(r.phase)+(r.wave?" · wave "+r.wave:"")+
+      (r.outcome?" · "+esc(r.outcome):""):"")+'</small>'+
       (r.answer?'<p>'+esc(r.answer)+'</p>':'<small>'+esc(briefText(r.task))+'</small>')+
       '<div class="line">'+(draft && review && r.answer?button(r.selected?"sw-drop":"sw-keep",String(r.slot),r.selected?"Remove":"Select for editor"):"")+
       (r.job && r.state==="done"?button("run",r.job,"Inspect","link")+button("sw-lesson",r.job,"Propose lesson","link"):"")+
@@ -1531,10 +1573,15 @@ function proposalView(b,stat) {
   }).join("");
   return '<section><div class="between"><h2>Read-only proposals</h2><div class="actions">'+controls+'</div></div>'+
     '<div class="line">'+badge(s.state)+'<strong>'+esc(s.worker)+'</strong> · '+rows.length+' briefs · '+s.groups+
-    ' shared prefixes · '+s.minutes+' min limit</div><p>'+
+    (s.groups===1?' shared prefix · ':' shared prefixes · ')+s.minutes+' min limit</div><p>'+
     (s.state==="draft"?"No jobs queued. The pool controls concurrency. Starting this round only requests suggestions.":
       review?(draft?"Choose up to four suggestions per item. Starting edits is a separate decision.":"Selections are locked for integration."):
       count("running")+' running · '+count("queued")+' queued · '+count("uncertain")+' uncertain')+'</p>'+
+    (c?'<div class="adaptive-progress"><strong>Adaptive · wave '+c.wave+' · tester '+esc(c.tester)+'</strong>'+
+      '<progress value="'+Math.min(c.spent,c.max_tokens)+'" max="'+c.max_tokens+'" aria-label="Reported proposal tokens"></progress>'+
+      '<small>'+c.spent.toLocaleString()+' / '+c.max_tokens.toLocaleString()+' tokens · parallel calls '+c.width+' / '+c.parallel+
+      ' · '+c.ready+' ready · '+c.duplicates+' repeated · '+c.skipped+' skipped · '+c.unmetered+' unmetered</small>'+
+      (c.stop?'<p>'+esc(c.stop)+'</p>':"")+'</div>':"")+
     '<div class="slot-grid" aria-label="Brief progress">'+rows.map(r=>'<i title="'+esc(r.subject+" · "+r.role)+'" class="'+
       (r.selected?"kept":r.answer?"returned":r.state==="running"?"busy":r.state==="done"?"miss":"")+'"></i>').join("")+'</div>'+
     '<small>'+s.answers+' returned · '+s.selected+' selected · '+show("median_ms")+' ms median request time</small>'+
@@ -1579,6 +1626,7 @@ async function gpuAction(kind,id) {
   }
 }
 function gpuPanel(b) {
+  if(!enabled("gpu_replay")) return "";
   const stations=data.gpus.filter(x=>x.board===b.id);
   if(!stations.length) return "";
   const rows=stations.map(d=>{
@@ -1612,7 +1660,7 @@ function gpuForm(b) {
   let choice,version=0;
   studioForm("Plan GPU replay",field("Approved replay","preset",presets)+
     '<label>Target fps<input type="number" min="1" max="240" value="60" name="fps" required></label>'+
-    field("Capture method","source",[["any","Fastest eligible"],["noca","NOCA only"],["engine","Engine only"]])+
+    field("Capture method","source",[["any","Fastest eligible"],...(enabled("desktop_control")?[["noca","NOCA only"]]:[]),["engine","Engine only"]])+
     '<div id="gpu-preview" aria-live="polite"></div><small>One pinned replay on the selected machine. No model or coding work will start.</small>',
     async values=>{
       if(!choice) throw Error("Preview the selection first");
@@ -1709,11 +1757,11 @@ function qaPanel(b) {
     '<div class="qa-grid"><div><h3>Capture sources</h3>'+
     (profiles.length?profiles.map(d=>'<div class="between"><span>'+esc(d.name)+' · '+esc(d.state)+'</span>'+
       (d.state==="available"?button("desk-reserve",d.name,"Reserve"):held.includes(d)?button("desk-release",d.name,"Release"):"")+'</div>').join("") :
-      '<small>Register a NOCA desktop in Network or use a saved clip.</small>')+
+      '<small>'+(enabled("desktop_control")?"Register a NOCA desktop in Network or use a saved clip.":"Use a saved image or clip.")+'</small>')+
     '<small>'+esc(data.video_sampling?"PNG and MP4":"PNG only · FFmpeg unavailable")+' · '+files.length+' source files linked</small>'+
     (data.artifacts.some(f=>f.kind==="evidence"&&f.project===b.project&&!b.library.files.some(x=>x.id===f.id))?
       button("sw-link",b.id,"Attach evidence"):"")+
-    '<h3>Replay takes · '+v.takes.length+'</h3>'+(takes||'<small>Attach a recording or reserve a desktop, then capture the same cues on each build.</small>')+
+    '<h3>Replay takes · '+v.takes.length+'</h3>'+(takes||'<small>Capture the same cues on each build.</small>')+
     '</div><div><h3>Frame checks · '+v.checks.length+'</h3>'+(checks||'<small>After two takes, compare the full frame or focus on a region. No model runs automatically.</small>')+
     '</div></div></section>';
 }
@@ -1811,7 +1859,7 @@ function libraryView(b) {
   const linkable=data.artifacts.some(f=>f.project===b.project&&!l.files.some(x=>x.id===f.id));
   return '<section><h2>Project handoff</h2><div class="line">'+button("sw-save",b.id,"Save checkpoint")+
     (linkable?button("sw-link",b.id,"Attach file"):"")+
-    (l.files.filter(f=>f.kind==="evidence").length>1?button("sw-pair",b.id,"Compare captures"):"")+
+    (enabled("visual_qa") && l.files.filter(f=>f.kind==="evidence").length>1?button("sw-pair",b.id,"Compare captures"):"")+
     '</div>'+pairs+'<h3>Files</h3>'+(files||'<small>Register builds and captures with fo artifact add.</small>')+
     '<h3>Private snapshots</h3>'+(saves||'<small>No checkpoint yet. Saving captures the accepted Git tip and current board.</small>')+'</section>';
 }
@@ -1880,8 +1928,11 @@ async function studioAction(kind,id,b) {
   if(kind==="measure") qaMeasure(b);
   if(kind==="frame") await qaFrame(b,id);
   if(kind==="vision") askVision(b,id);
+  if(kind==="adaptive") await action("studio/prepare",{board,worker:$("#sw-worker").value,adaptive:true,
+    tester:$("#sw-tester").value||null,parallel:Number($("#sw-parallel").value),max_tokens:Number($("#sw-max").value)},"Adaptive draft prepared");
   if(kind==="prepare") await action("studio/prepare",{board,worker:$("#sw-worker").value},"Draft prepared");
-  if(kind==="launch" && confirm("Send "+s.briefs.length+" planned briefs (including assigned source) to "+s.worker+
+  if(kind==="launch" && confirm("Send up to "+s.briefs.length+" planned briefs (including assigned source) to "+s.worker+
+    (s.collaboration?" and "+s.collaboration.tester+" with peer feedback":"")+
     " under current pool limits? Completed work will not be repeated. No edits will start.")) await action("studio/launch",{board});
   if(kind==="hold") await action("studio/hold",{board});
   if(kind==="close" && confirm("Close the proposal round and cancel any remaining queued briefs?")) await action("studio/close",{board});
@@ -1918,6 +1969,14 @@ function studioView(b) {
     '<p>Time limit · '+esc(limit)+'</p><p>Approved files · '+esc(b.files.join(", "))+'</p>'+
     b.memory.map(m=>'<p>Project note · '+esc(m.summary)+' · '+esc(m.source)+'</p>').join("")+
     '<small>Private Git tip · <code>'+esc(b.head)+'</code></small></section>';
+  const v=b.evaluation;
+  const evaluation=v.reported_tokens || v.incomplete_jobs || v.integrations?
+    '<section><h2>Team evaluation</h2><div class="studio-stats">'+stat("Verified integrations",v.integrations)+
+    stat("Per million tokens",v.integrations_per_million??"—")+stat("Reported total",v.reported_tokens.toLocaleString())+
+    stat("Coordination",v.coordination_tokens.toLocaleString())+'</div><small>'+
+    (v.first_verified_seconds!=null?"First verified integration after "+v.first_verified_seconds+" s. ":"")+
+    (v.incomplete_jobs?v.incomplete_jobs+" jobs have incomplete usage. Rate withheld. ":"")+
+    'Coordination includes proposals, scouting and review. Only integrated edits with passing project checks count.</small></section>':"";
   const roster=[...b.editors.map(n=>[n,"Editor"]),[b.reviewer,"Reviewer"],...(b.scout?[[b.scout,"Scout"]]:[])];
   const people='<section><div class="between"><h2>Workers</h2>'+badge(active.length+" assigned")+'</div>'+
     roster.map(([w,role])=>{
@@ -1935,6 +1994,7 @@ function studioView(b) {
       '</small>'+badge(i.state,i.state==="integrated"?"ok":"")+'</div><strong>'+esc(i.task)+'</strong>'+
       '<small>'+esc(i.files.join(", "))+'</small>'+
       (deps.length?'<small>After '+deps.join(", ")+'</small>':"")+
+      (i.test_author?'<small>Test author · '+esc(i.test_author)+'</small>':"")+
       (i.contest?'<small>Alternatives · '+esc(i.contest)+'</small>':"")+
       (i.reason?'<p>'+esc(i.reason)+'</p>':"")+
       (j?button("run",j.job,j.verified?"Inspect tests & changes":"Inspect last attempt","link"):"")+'</article>';
@@ -1944,7 +2004,7 @@ function studioView(b) {
     '<div><strong>'+esc(e.kind)+(e.target?" → "+esc(e.target):"")+'</strong>'+
     (e.item?" · № "+(b.items.findIndex(i=>i.id===e.item)+1):"")+
     '<small>'+esc(e.detail)+'</small></div></article>').join("")+'</section>';
-  render("#board-view",head+qualityPanel(b)+gpuPanel(b)+qaPanel(b)+proposalView(b,stat)+'<div class="columns"><div>'+items+'</div><div>'+libraryView(b)+people+events+'</div></div>');
+  render("#board-view",head+proposalView(b,stat)+evaluation+qualityPanel(b)+gpuPanel(b)+(enabled("visual_qa")?qaPanel(b):"")+'<div class="columns"><div>'+items+'</div><div>'+libraryView(b)+people+events+'</div></div>');
 }
 async function loadBoard() {
   if(!data || $("#studio").hidden) return;

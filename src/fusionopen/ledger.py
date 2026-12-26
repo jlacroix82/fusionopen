@@ -200,6 +200,18 @@ create table if not exists swarms (
   board text primary key, worker text not null, scope text not null, revision text not null,
   state text not null, minutes integer not null, deadline real, created real not null
 );
+create table if not exists collaborations (
+  board text primary key, tester text not null, tester_scope text not null,
+  max_tokens integer not null, parallel integer not null, width integer not null,
+  wave integer not null default 0, stop text
+);
+create table if not exists studio_test_authors (
+  item text primary key, worker text not null
+);
+create table if not exists collaboration_steps (
+  board text not null, slot integer not null, worker text not null, phase text not null,
+  wave integer, outcome text, tokens integer, primary key(board,slot)
+);
 create table if not exists briefs (
   board text not null, slot integer not null, item text not null, subject text not null,
   role text not null, task text not null, prefix text not null, job text unique,

@@ -1,5 +1,7 @@
 # Universal device registry
 
+> From 0.26, use [Settings](SETTINGS.md) on the coordinator. Turn on **Home device inventory** for appliances, sensors, wearables and sensing or actuation roles.
+
 Open **Network → Device registry** on the coordinator. Existing approved workers appear
 automatically, even when offline. Choose **Map device** for a phone, tablet, small
 computer, gateway, appliance, sensor, NAS or other physical device. Use **Add resource**

@@ -1,5 +1,7 @@
 # Experiment evidence
 
+> From 0.26, use [Settings](SETTINGS.md) on the coordinator. Turn on **Godot race evidence** for the optional godot-race adapter.
+
 Use **Evidence** in the local dashboard to compare a pair of completed builds.
 The source remains in place. The coordinator reads the saved records only when
 asked. Registration, comparisons and numeric challenges need no model calls.

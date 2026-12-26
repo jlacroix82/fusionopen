@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 
-from . import artifacts, config, continuity, coordinator, engine, ledger, studio, swarm
+from . import artifacts, config, continuity, coordinator, engine, features, ledger, studio, swarm
 from .orchestrator import Plan
 
 
@@ -148,6 +148,8 @@ def _sets(con, board):
 
 
 def report(con, board):
+    if not features.enabled("visual_qa", con):
+        return dict(takes=[], checks=[], reviews=[])
     checks = [dict(r) | {"metrics": json.loads(r["metrics"])} for r in con.execute(
         "select * from visual_checks where board=? order by rowid desc", (board,))]
     advice = [dict(r) for r in con.execute("""select v.*,j.state,r.status,d.tokens from visual_reviews v
@@ -158,6 +160,7 @@ def report(con, board):
 
 
 def frame(board, take, cue):
+    features.require("visual_qa")
     with ledger.db() as con:
         for item in _sets(con, board):
             if item["id"] == take:
@@ -197,6 +200,7 @@ def _metrics(a, b, region, limit):
 
 
 def compare(board, baseline, candidate, question, limit=10, region=None):
+    features.require("visual_qa")
     question = studio._text(question, 300)
     if type(limit) not in (int, float) or not 0 <= limit <= 100:
         raise ValueError("expected 0–100 percent change threshold")
@@ -245,6 +249,7 @@ def review(board, pair, worker):
     cfg = config.load()
     with ledger.db(write=True) as con:
         b = studio._row(con, board)
+        features.require("visual_qa", con)
         project, grant = _review_route(cfg, b, worker)
         if not con.execute("select 1 from visual_checks where board=? and pair=?", (board, pair)).fetchone():
             raise ValueError("unknown visual check")
@@ -274,6 +279,7 @@ def _sheet(pair):
 
 
 def execute(cfg, job):
+    features.require("visual_qa")
     rid = job["id"]
     with ledger.db() as con:
         row = con.execute("""select c.*,v.worker from visual_checks c join visual_reviews v on v.pair=c.pair
@@ -311,6 +317,7 @@ def export(board, directory):
     """An explicit local dataset of published owner choices, with hashes and checked PNGs."""
     with ledger.db() as con:
         b = studio._row(con, board)
+        features.require("visual_qa", con)
         rows = con.execute("""select c.*,p.before_id,p.after_id,p.decision,n.summary,n.id as note
             from visual_checks c join studio_pairs p on p.id=c.pair and p.board=c.board
             join project_notes n on p.note=n.id and n.project=? where c.board=? and n.author='owner'

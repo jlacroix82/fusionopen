@@ -6,6 +6,7 @@ import json
 import time
 import uuid
 
+from . import features
 from . import companion, config, coordinator, desk, inference, ledger, studio, swarm
 
 
@@ -22,13 +23,19 @@ def _round(db, project, board):
                                               where board=? order by slot""", (board,))]
     if not rows:
         raise ValueError("empty proposal round")
-    pin = _hash([s["created"], s["scope"], s["revision"], s["minutes"], s["worker"], rows])
+    plan = [s["created"], s["scope"], s["revision"], s["minutes"], s["worker"], rows]
+    policy = db.execute("select tester,tester_scope,max_tokens,parallel from collaborations where board=?",
+                        (board,)).fetchone()
+    if policy:
+        plan.append(tuple(policy))
+    pin = _hash(plan)
     # A completed brief does not change launch authority. Invalidate the button only
     # on a round transition, including a pause/resume back to the same state.
     last = db.execute("""select max(seq) from studio_events where studio=?
                        and kind in ('swarm.draft','swarm.running','swarm.paused','swarm.review')""",
                       (board,)).fetchone()[0]
     return pin, dict(board=board, worker=s["worker"], count=len(rows), minutes=s["minutes"],
+                     adaptive=dict(tester=policy[0], max_tokens=policy[2], parallel=policy[3]) if policy else None,
                      revision=s["revision"], state=s["state"], deadline=s["deadline"],
                      version=_hash([pin, last, s["state"], s["deadline"]]))
 
@@ -123,6 +130,7 @@ def _anchor(db, g, data):
 
 def frame(project, note):
     """Render an owner-requested cue from a still-published verified capture."""
+    features.require("media_sharing")
     import io
     import shutil
     from . import artifacts, visual

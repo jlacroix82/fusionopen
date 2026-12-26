@@ -9,6 +9,8 @@ from .test_evidence import PNG, load, write
 
 @pytest.fixture
 def race(fo_home, tmp_path):
+    from fusionopen import features
+    features.change("game_evidence", True)
     root = tmp_path / "race"
     archive = "Breakwater-Night-10.zip"
     sha = write(root / "ready" / archive, b"example")

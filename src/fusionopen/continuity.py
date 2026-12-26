@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import artifacts, config, exe, ledger, peer, studio, team
+from . import artifacts, config, exe, features, ledger, peer, studio, team
 
 MAX_PREVIEW = 96 * 1024**2
 
@@ -23,7 +23,7 @@ def library(con, board):
     pairs = [dict(row) for row in con.execute("select * from studio_pairs where board=? order by rowid desc", (board,))]
     saves = [dict(row) for row in con.execute("""select id,revision,created from studio_saves
                                  where board=? order by created desc limit 30""", (board,))]
-    return dict(files=files, pairs=pairs, saves=saves)
+    return dict(files=files, pairs=pairs if features.enabled("visual_qa", con) else [], saves=saves)
 
 
 def link(board, aid, label, revision):
@@ -43,6 +43,7 @@ def link(board, aid, label, revision):
 
 
 def _preview(con, board, aid):
+    features.require("visual_qa", con)
     row = con.execute("""select a.* from studio_files f join artifacts a on f.artifact=a.id
         join studios b on b.id=f.board and b.project=a.project
         where f.board=? and f.artifact=? and a.kind='evidence'""", (board, aid)).fetchone()
@@ -74,6 +75,7 @@ def pair(board, before, after, protocol):
 
 
 def preview(pid, side):
+    features.require("visual_qa")
     if side not in ("before", "after"):
         raise ValueError("unknown side")
     with ledger.db() as con:

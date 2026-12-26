@@ -102,3 +102,25 @@ def test_merge_conflict_and_discard_from_the_inbox(page, fo_home, fake_agents, r
     decide(clash, "discard")
     expect(page.locator(f'#inbox [data-id="{clash}"]')).to_have_count(0)
     assert ledger.get_run(clash)["status"] == "discarded"
+
+
+def test_owner_settings_hide_optional_integrations(page):
+    expect = sync_api.expect
+    page.goto(page.base)
+    page.locator('[data-page="settings"]').click()
+    switches = page.get_by_role("switch")
+    expect(switches).to_have_count(6)
+    home = page.get_by_role("switch", name="Home device inventory")
+    expect(home).to_have_attribute("aria-checked", "false")
+    home.click()
+    expect(home).to_have_attribute("aria-checked", "true")
+    page.locator('[data-page="network"]').click()
+    expect(page.locator("#register-desktop")).not_to_be_visible()
+    expect(page.locator('#device-kind option[value="sensor"]')).to_have_count(1)
+    page.locator('[data-page="settings"]').click()
+    home.click()
+    expect(home).to_have_attribute("aria-checked", "false")
+    page.reload()
+    page.locator('[data-page="network"]').click()
+    expect(page.locator('#device-kind option[value="phone"]')).to_have_count(1)
+    expect(page.locator('#device-kind option[value="sensor"]')).to_have_count(0)

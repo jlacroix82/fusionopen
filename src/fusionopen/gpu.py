@@ -8,6 +8,7 @@ import re
 import time
 import uuid
 
+from . import features
 from . import coordinator, hardware, ledger, registry, studio, visual
 
 HEARTBEAT = 45
@@ -29,6 +30,12 @@ def _profile(d):
                 source=d["source"], **json.loads(d["preset"]))
 
 
+def _require(con, source):
+    features.require("gpu_replay", con)
+    if source == "noca":
+        features.require("desktop_control", con)
+
+
 def register(name, board, source, width, height, replay, camera, cues):
     """Pin the only replay this workstation may run. Agent checks its own independent copy."""
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}", name) or source not in ("engine", "noca"):
@@ -41,6 +48,7 @@ def register(name, board, source, width, height, replay, camera, cues):
     spec = visual.protocol(board, rev, replay, camera, cues)
     preset = dict(width=width, height=height, replay=spec["replay"], camera=spec["camera"], cues=cues)
     with ledger.db(write=True) as con:
+        _require(con, source)
         if (con.execute("select 1 from desktops where name=? collate nocase", (name,)).fetchone()
                 or con.execute("select 1 from gpu_stations where name=?", (name,)).fetchone()):
             raise ValueError("workstation already registered")
@@ -99,15 +107,21 @@ def _public(con, d, b):
 def listing():
     with ledger.db() as con:
         con.execute("begin")
+        if not features.enabled("gpu_replay", con):
+            return []
+        desktop = features.enabled("desktop_control", con)
         return [_public(con, d, studio._row(con, d["board"]))
-                for d in con.execute("select * from gpu_stations order by name")]
+                for d in con.execute("select * from gpu_stations order by name")
+                if desktop or d["source"] != "noca"]
 
 
 def _plan(con, board, fps, source, preset):
     if type(fps) is not int or not 1 <= fps <= 240 or source not in ("any", "engine", "noca"):
         raise ValueError("choose 1–240 fps and any, engine or noca")
+    _require(con, source)
     b = studio._row(con, board)
-    stations = list(con.execute("select * from gpu_stations where board=? order by name", (board,)))
+    stations = list(con.execute("select * from gpu_stations where board=? and (source!='noca' or ?) order by name",
+                                (board, features.enabled("desktop_control", con))))
     choices = {d["name"]: d["preset"] for d in stations}
     if preset is None:
         if len(set(choices.values())) > 1:
@@ -179,6 +193,7 @@ def benchmark(name):
     with ledger.db(write=True) as con:
         _expire(con)
         d = _station(con, name)
+        _require(con, d["source"])
         if _status(con, d, studio._row(con, d["board"])) not in ("ready", "needs benchmark"):
             raise ValueError("benchmark requires an online, idle workstation on the current revision")
         return _enqueue(con, d, "benchmark")
@@ -188,6 +203,8 @@ def manage(name, action, run_id=None):
     with ledger.db(write=True) as con:
         _expire(con)
         d = _station(con, name)
+        if action == "enable":
+            _require(con, d["source"])
         active = _active(con, name)
         if action in ("cancel", "recover"):
             state = _status(con, d, studio._row(con, d["board"]))
@@ -219,8 +236,11 @@ def run_state(row):
 def history(board, limit=12):
     with ledger.db() as con:
         studio._row(con, board)
-        rows = con.execute("select * from gpu_runs where board=? order by created desc, rowid desc limit ?",
-                           (board, max(1, min(100, limit))))
+        if not features.enabled("gpu_replay", con):
+            return []
+        rows = con.execute("""select * from gpu_runs where board=? and (? or station not in
+                           (select name from gpu_stations where source='noca')) order by created desc, rowid desc limit ?""",
+                           (board, features.enabled("desktop_control", con), max(1, min(100, limit))))
         return [dict(row, state=run_state(row)) for row in rows]
 
 
@@ -270,7 +290,9 @@ def disconnect(name, session):
 
 def _allowed(con, d):
     board = studio._row(con, d["board"])
-    return (d["enabled"] and not coordinator._paused(con)
+    return (features.enabled("gpu_replay", con)
+            and (d["source"] != "noca" or features.enabled("desktop_control", con))
+            and d["enabled"] and not coordinator._paused(con)
             and board["state"] not in ("paused", "expired") and d["revision"] == board["head"])
 
 

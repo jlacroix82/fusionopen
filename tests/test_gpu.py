@@ -34,6 +34,11 @@ def capture(source="engine"):
 
 
 def enroll(bid, name="station", source="engine", replay="course", width=120):
+    from fusionopen import features
+    features.change("gpu_replay", True)
+    features.change("visual_qa", True)
+    if source == "noca":
+        features.change("desktop_control", True)
     return gpu.register(name, bid, source, width, 80, replay, "chase", [0, 1500])
 
 
@@ -234,6 +239,8 @@ def test_recheck_pause_at_commit(setup, monkeypatch):
 
 
 def test_cli_and_private_link(setup, capsys, monkeypatch):
+    from fusionopen import features
+    features.change("gpu_replay", True)
     bid = board()
     capsys.readouterr()
     main(["gpu", "register", "sample", bid, "--source", "engine", "--width", "120", "--height", "80",
@@ -267,6 +274,8 @@ def test_driver_operations_are_fixed(tmp_path):
 
 
 def test_reject_conflicting_desktop(setup, monkeypatch):
+    from fusionopen import features
+    features.change("desktop_control", True)
     bid = board()
     enroll(bid, "MyStation")
     monkeypatch.setattr(desktops.noca, "credentials", lambda *_: (None, "token"))

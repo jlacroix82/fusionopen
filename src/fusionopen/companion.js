@@ -201,6 +201,7 @@ function paintStudio(s){
     '<button data-choice="'+esc(q.id)+'" data-number="'+i+'">'+esc(o)+'</button>').join("")+'</div></section>').join(""));
   render("round",round?'<section><div class="row"><h2>Proposal round</h2>'+badge(round.state)+'</div><p>'+esc(round.board)+' · '+
     esc(round.revision.slice(0,8))+'</p><p>'+num(round.count)+' briefs · '+esc(round.worker)+' · '+(round.deadline?"Ends "+when(round.deadline):round.minutes+" min")+
+    (round.adaptive?" · Adaptive with "+esc(round.adaptive.tester)+" · up to "+round.adaptive.parallel+" calls at once · "+num(round.adaptive.max_tokens)+" token threshold":"")+
     '</p><p>Read-only proposals use local inference. Running calls finish when paused.</p><button class="round-action" data-round="'+esc(round.version)+'">'+
     (round.state==="running"?"Pause proposals":round.state==="paused"?"Resume proposals":"Start proposals")+'</button></section>':
     "round" in s?"<section>Round unavailable or changed. Ask the owner to check the plan.</section>":"");

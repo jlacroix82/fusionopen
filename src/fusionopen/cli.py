@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import features
 from . import (assessment, audit, config, coordinator, director, engine, evidence,
                ledger, objectives, policy, scope, worktree)
 from .adapters import cli_agent
@@ -432,7 +433,7 @@ def cmd_studio(a):
                                scout=a.scout, budget=a.budget, parallel=a.parallel, minutes=a.minutes,
                                memory=a.memory, quality_report=a.quality_report)
     elif a.action == "add":
-        result = studio.add(a.board, a.task, a.file, after=a.after, contest=a.contest)
+        result = studio.add(a.board, a.task, a.file, after=a.after, contest=a.contest, test_author=a.test_author)
     elif a.action == "note":
         result = studio.note(a.board, a.kind, a.detail, item=a.item, target=a.target)
     elif a.action == "show":
@@ -457,7 +458,8 @@ def studio_commands(sub):
 
     def command(name, handler, *fields):
         def invoke(a):
-            kwargs = {k: v for k, v in vars(a).items() if k in fields or k in ("file", "minutes", "include_files", "bare")}
+            options = ("file", "minutes", "include_files", "bare", "adaptive", "tester", "max_tokens", "parallel")
+            kwargs = {k: v for k, v in vars(a).items() if k in fields or k in options}
             result = handler(**kwargs)
             print(json.dumps(result if result is not None else {"ok": True}, indent=2))
 
@@ -470,6 +472,10 @@ def studio_commands(sub):
     plan = command("prepare", swarm.prepare, "board", "worker")
     plan.add_argument("--file", help="CSV with board, revision, studio_item, subject, role and assignment")
     plan.add_argument("--minutes", type=int, default=60)
+    plan.add_argument("--adaptive", action="store_true", help="release feedback waves with a blind tester")
+    plan.add_argument("--tester", help="pooled local tester and challenger (default: separate calls on worker)")
+    plan.add_argument("--max-tokens", type=int, help="stop new admissions at this reported total (default 32000)")
+    plan.add_argument("--parallel", type=int, help="maximum adaptive proposal slots per wave (default 4)")
     command("launch", swarm.launch, "board")
     command("hold", swarm.pause, "board")
     command("close", swarm.close, "board")
@@ -503,6 +509,7 @@ def studio_commands(sub):
             p.add_argument("task")
             p.add_argument("--file", required=True, action="append")
             p.add_argument("--after", action="append", default=[])
+            p.add_argument("--test-author", help="reserve this approved editor for independent test items")
             p.add_argument("--contest", help="explicit alternatives, first passing candidate wins")
         elif name == "note":
             p.add_argument("kind", choices=studio.NOTES)
@@ -715,6 +722,7 @@ def main(argv=None):
     from . import desk
     desk.commands(sub)
     studio_commands(sub)
+    features.commands(sub)
     evidence_commands(sub)
     from . import quality
     quality.commands(sub)

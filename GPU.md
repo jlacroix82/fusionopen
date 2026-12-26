@@ -1,5 +1,7 @@
 # GPU workstations
 
+> From 0.26, use [Settings](SETTINGS.md) on the coordinator. Turn on **GPU replay** for graphics workstations and **NOCA desktop control** for NOCA sources.
+
 Use **Network → GPU workstations** to inspect registered machines. **Studio →
 GPU workstations → Plan replay** previews the reasons for each match or exclusion.
 Choose the viewport and replay, set the target fps and select a capture method.

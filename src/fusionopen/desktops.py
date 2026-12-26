@@ -7,11 +7,13 @@ import re
 import time
 import uuid
 
+from . import features
 from . import config, coordinator, ledger, noca, studio
 
 
 def import_profile(name):
     """Register an observation-only controller from a locally provisioned directory."""
+    features.require("desktop_control")
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", name):
         raise ValueError("enter a local profile name")
     root = config.home() / "controllers"
@@ -28,6 +30,7 @@ def import_profile(name):
 
 def register(name, project, url, ca, token_file, button=None, reference=None):
     """Only the local CLI may grant controller access. Never store the token itself."""
+    features.require("desktop_control")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", name) or project not in config.load_projects():
         raise ValueError("choose a short workstation name and registered project")
     if (button is None) != (reference is None):
@@ -40,6 +43,7 @@ def register(name, project, url, ca, token_file, button=None, reference=None):
     ca, token_file = (str(Path(f).expanduser().absolute()) for f in (ca, token_file))
     noca.credentials(ca, token_file)
     with ledger.db(write=True) as con:
+        features.require("desktop_control", con)
         if (con.execute("select 1 from desktops where name=? collate nocase or endpoint=?", (name, address)).fetchone()
                 or con.execute("select 1 from gpu_stations where name=?", (name,)).fetchone()):
             raise ValueError("workstation name or controller already registered")
@@ -66,6 +70,8 @@ def _state(d):
 
 def listing():
     with ledger.db() as con:
+        if not features.enabled("desktop_control", con):
+            return []
         rows = con.execute("select name, project, button, enabled, board, lease, expires, busy, last_seen "
                            "from desktops order by name")
         result = []
@@ -81,6 +87,8 @@ def listing():
 
 def manage(name, action):
     with ledger.db(write=True) as con:
+        if action == "enable":
+            features.require("desktop_control", con)
         d = _get(con, name)
         if _state(d) not in ("available", "disabled"):
             raise ValueError("release the reservation first")
@@ -97,6 +105,7 @@ def reserve(name, board, minutes=10):
         raise ValueError("reserve for 1–60 minutes")
     lease = "lease-" + uuid.uuid4().hex[:16]
     with ledger.db(write=True) as con:
+        features.require("desktop_control", con)
         d = _get(con, name)
         b = studio._row(con, board)
         if d["project"] != b["project"] or _state(d) != "available" or coordinator._paused(con):
@@ -117,6 +126,7 @@ def release(name, lease, *, recovered=False):
 
 
 def _check(con, name, lease, board, busy=None, needed=0):
+    features.require("desktop_control", con)
     d = _get(con, name)
     if (not lease or d["lease"] != lease or d["board"] != board or d["busy"] != busy
             or not d["enabled"] or time.time() + needed >= d["expires"] or coordinator._paused(con)):

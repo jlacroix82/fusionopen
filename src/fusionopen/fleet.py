@@ -148,15 +148,16 @@ def onboard(project="", role="", device_id="", model="", pool="", gpus=0, ram_gb
                 "projects": projects, "offers": edge.TASKS,
                 "next": "Use Network → Pair lightweight worker to download the script and create a single-use QR. "
                         "Keep the invitation and separate approval code out of chat."}
-    if role in registry.ROLES:
+    map_roles, kinds = registry.choices()
+    if role in map_roles:
         return {"ask": "Open Network → Map device. What type of device is it and which roles fit?",
-                "types": registry.KINDS, "roles": registry.ROLES, "access": "map only",
+                "types": kinds, "roles": map_roles, "access": "map only",
                 "next": "Enter location and approval notes privately in the dashboard. "
                         "For a worker, pair separately and set availability on its approved entry."}
     projects = list(config.load().projects)
     if not project:
         return {"ask": "Map a device or pair a worker for a project?",
-                "map_roles": registry.ROLES, "projects": projects, "portable_role": "edge"}
+                "map_roles": map_roles, "projects": projects, "portable_role": "edge"}
     if project not in projects:
         raise ValueError("choose a registered project")
     roles = {"edge": "Pair a lightweight worker", "probe": "Test a connection", "check": "Test a matching local commit",

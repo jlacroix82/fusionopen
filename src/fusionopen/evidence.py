@@ -10,6 +10,7 @@ import struct
 import time
 from pathlib import Path
 
+from . import features
 from . import ledger, scope
 
 MB = 1024 * 1024
@@ -71,6 +72,7 @@ class Source:
         self.status = {}
         self._events = None
         if kind == "godot-race":
+            features.require("game_evidence")
             from . import race_evidence
             race_evidence.index(self)
         else:
@@ -170,6 +172,8 @@ def register(name, folder, kind="portable", frames=False):
     root = str(Path(folder).expanduser().resolve(strict=True))
     src = _read(lambda: Source(name, root, kind, frames))
     with ledger.db(write=True) as db:
+        if kind == "godot-race":
+            features.require("game_evidence", db)
         previous = db.execute("select folder,format,frames from experiments where name=?", (name,)).fetchone()
         require(not previous or tuple(previous) == (root, kind, int(frames)), "experiment name already in use")
         db.execute("insert or ignore into experiments values(?,?,?,?)", (name, root, kind, int(frames)))
@@ -178,7 +182,8 @@ def register(name, folder, kind="portable", frames=False):
 
 def names():
     with ledger.db() as db:
-        return [r[0] for r in db.execute("select name from experiments order by name")]
+        return [r[0] for r in db.execute("select name from experiments where format!='godot-race' or ? order by name",
+                                         (features.enabled("game_evidence", db),))]
 
 
 def source(name):

@@ -19,6 +19,13 @@ from .test_studio import board, setup
 from .test_swarm import ready
 
 
+@pytest.fixture(autouse=True)
+def enable_desktop_control(fo_home):
+    from fusionopen import features
+    features.change("desktop_control", True)
+    features.change("visual_qa", True)
+
+
 def png(mark=0, width=120):
     im = Image.new("RGB", (width, 80), "black")
     im.paste((mark, 0, 0), (0, 0, width // 2, 80))

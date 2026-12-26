@@ -432,7 +432,7 @@ def team_events(project: str, after: int = 0) -> list[dict]:
 def onboard_device(project: str = "", role: str = "", device_id: str = "", model: str = "",
                    pool: str = "", gpus: int = 0, ram_gb: int = 0, share_hardware: bool = False,
                    share_vitals: bool = False) -> dict:
-    """Guide mapping (compute, sense, act, store, interface) or pairing (edge, probe, check, sync-check, hermes).
+    """Guide mapping (ask for enabled map roles) or pairing (edge, probe, check, sync-check, hermes).
     Ask the returned question, then repeat with accumulated answers. Share hardware or vitals only by opt-in.
     A user enters the short code only in the owner dashboard or CLI. No automatic approval.
     """

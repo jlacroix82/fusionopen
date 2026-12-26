@@ -1,5 +1,4 @@
 import json
-import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -10,7 +9,7 @@ from fusionopen.adapters.base import Result
 from fusionopen.cli import main
 from .test_studio import setup, board
 from .test_swarm import ready
-from .test_phase3 import _post
+from .test_phase3 import _post, serving_dashboard
 
 
 def state(bid):
@@ -30,16 +29,10 @@ def test_independent_calls_then_peer_feedback(ready, setup, repo, monkeypatch):
     bid, item, prompts = ready
     # Let the real dashboard prepare the draft. Stop its poller before the
     # test takes over as coordinator to exercise a specific completion order.
-    with dashboard.make_server(0) as srv:
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
-        try:
-            _post(f"http://127.0.0.1:{srv.server_port}/api/studio/prepare",
-                  dict(board=bid, worker="reader", adaptive=True, parallel=8, max_tokens=2400),
-                  dashboard.TOKEN)
-        finally:
-            srv.shutdown()
-            thread.join()
+    with serving_dashboard() as server:
+        _post(server + "/api/studio/prepare",
+              dict(board=bid, worker="reader", adaptive=True, parallel=8, max_tokens=2400),
+              dashboard.TOKEN)
 
     assert not prompts and not coordinator.claim()
     assert state(bid)["collaboration"]["wave"] == 0
